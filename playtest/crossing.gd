@@ -180,12 +180,11 @@ func reality_shift() -> void:
 	_show_message("Shifted to %s.%s" % [NAMES[timeline], " +10 Fracture Energy at high instability." if high_instability else ""])
 
 func _find_safe_position(origin: Vector3) -> Vector3:
-	var offsets: Array[Vector3] = [
-		Vector3.ZERO,
-		Vector3(0.75, 0, 0), Vector3(-0.75, 0, 0), Vector3(0, 0, 0.75), Vector3(0, 0, -0.75),
-		Vector3(1.5, 0, 0), Vector3(-1.5, 0, 0), Vector3(0, 0, 1.5), Vector3(0, 0, -1.5),
-		Vector3(2.25, 0, 0), Vector3(-2.25, 0, 0), Vector3(0, 0, 2.25), Vector3(0, 0, -2.25)
-	]
+	var offsets: Array[Vector3] = [Vector3.ZERO]
+	for ring: int in range(1, 9):
+		for direction: int in range(16):
+			var angle: float = TAU * float(direction) / 16.0
+			offsets.append(Vector3(cos(angle), 0.0, sin(angle)) * float(ring) * 0.75)
 	var capsule := CapsuleShape3D.new()
 	capsule.height = 1.8
 	capsule.radius = 0.38
@@ -194,7 +193,18 @@ func _find_safe_position(origin: Vector3) -> Vector3:
 	query.collision_mask = 1
 	query.exclude = [player.get_rid()]
 	for offset: Vector3 in offsets:
-		var candidate: Vector3 = origin + offset
+		var horizontal_candidate: Vector3 = origin + offset
+		var ray := PhysicsRayQueryParameters3D.create(
+			horizontal_candidate + Vector3.UP * 8.0,
+			horizontal_candidate + Vector3.DOWN * 8.0
+		)
+		ray.collision_mask = 1
+		ray.exclude = [player.get_rid()]
+		var floor_hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(ray)
+		if floor_hit.is_empty() or (floor_hit["normal"] as Vector3).y < 0.65:
+			continue
+		var candidate: Vector3 = horizontal_candidate
+		candidate.y = (floor_hit["position"] as Vector3).y
 		query.transform = Transform3D(Basis(), candidate + Vector3(0, 0.91, 0))
 		if get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
 			return candidate
@@ -364,14 +374,14 @@ func _physics_process(dt: float) -> void:
 func _update_hud() -> void:
 	var shift_text: String = "ready" if shift_cooldown <= 0.0 else "%.1fs" % shift_cooldown
 	var burst_text: String = "ready" if burst_cooldown <= 0.0 else "%.1fs" % burst_cooldown
-	var mechanics_text: String = "Q Shift (%s)   F Burst (%s)   LMB attack (+5 on hit)" % [shift_text, burst_text]
+	var mechanics_text: String = "Q / Shift+Q match the objective's reality (%s)   F burst (%s)   LMB hit fractures for energy" % [shift_text, burst_text]
 	var energy_text: String = "Fracture Energy %d / 100     Instability %d / 100" % [int(fracture_energy), int(instability)]
 	if stage < POINTS.size():
 		var distance: float = player.position.distance_to(POINTS[stage])
 		var required_reality: int = REQUIRED_REALITIES[stage]
 		var objective_hint: String = "[E]" if distance < 6.0 and timeline == required_reality else "Shift to %s" % NAMES[required_reality] if timeline != required_reality else "Follow the diamond"
 		marker.text = "◇   %d m   %s" % [roundi(distance), "" if timeline == required_reality else "· %s" % NAMES[required_reality]]
-		hud.text = "%s   /   CANAL CROSSING     %d / 5\n%s   [%s]\n%s\n%s%s" % [NAMES[timeline], stage + 1, TITLES[stage], objective_hint, energy_text, mechanics_text + "   WASD move   Mouse look   Shift sprint   Space jump   R recover   Esc cursor", "\n" + feedback if feedback_timer > 0.0 else ""]
+		hud.text = "%s   /   CANAL CROSSING     %d / 5\n%s   [%s]\n%s\n%s\n%s   F spends 40 energy to burst nearby targets (4 m)." % [NAMES[timeline], stage + 1, TITLES[stage], objective_hint, energy_text, mechanics_text + "   WASD move   Mouse look   Shift sprint   Space jump   R recover   Esc cursor", "\n" + feedback if feedback_timer > 0.0 else ""]
 	else:
 		hud.text = "ECHO RECOVERED   /   %d:%02d\n%s\nExplore the city or press Enter to replay.%s" % [int(elapsed) / 60, int(elapsed) % 60, energy_text + "   " + mechanics_text, "\n" + feedback if feedback_timer > 0.0 else ""]
 
