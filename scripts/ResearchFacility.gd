@@ -276,7 +276,7 @@ func _hall_fight() -> void:
 	checkpoint(Palette.bl(0, -19, 0), PI)
 	spawn_wave([["creature", Palette.bl(-7, -35, 0)], ["creature", Palette.bl(7, -35, 0)], ["creature", Palette.bl(0, -41, 0)],
 		["drone", Palette.bl(-10, -40, 2.5)], ["drone", Palette.bl(10, -40, 2.5)]], _hall_cleared, true)
-	hud.tutorial("Reality changes the fight", "Enemies follow the rules of whichever reality is active:\n\nSECURITY DRONES are armoured in Nova (they keep their distance and shoot) but lose their armour in Veyra (they rush you).\nVEYRA CREATURES are armoured in Veyra (fast, they lunge after an amber flash) but are slow and weak in Nova.\n\nGrey damage numbers = armoured. Gold numbers = weak. Shift [Q] to pick your fight.")
+	hud.tutorial("Reality changes the fight", "Enemies only attack in their OWN reality, and spot you within 10 m:\n\nSECURITY DRONES belong to Nova: they patrol, keep their distance and shoot (armoured). In Veyra they can't attack and lose their armour.\nVEYRA CREATURES belong to Veyra: fast, they lunge after an amber flash (armoured). In Nova they can't attack and are weak.\n\nShift [Q] and enemies lose track of you after 3 s. But every shift adds instability, and at 60+ enemies turn red: they see you from 15 m, reach farther and attack faster.\n\nGrey damage numbers = armoured. Gold numbers = weak.")
 	objective("Defeat the drones and creatures in the calibration hall. The exit is in lockdown until they're gone.")
 	waypoint(null)
 

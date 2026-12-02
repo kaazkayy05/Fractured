@@ -399,6 +399,9 @@ func _scene3() -> void:
 	await get_tree().physics_frame          # collision layers toggle deferred
 	await get_tree().physics_frame
 	place_player(ground(PROMENADE + Vector3(0, 0.5, 0)), PI)
+	allow_instability_spawns = true
+	add_stabilizer(ground(FRACTURE + Vector3(3, 0.5, 9)))
+	add_stabilizer(ground(AVENUE + Vector3(2, 0.5, 3)))
 	_dress_route()
 	station_gate = gate(STATION_EAST + Vector3(-1.5, 2.0, 0), Vector3(0.6, 4.0, 6.0), "SEALED: clear the blockade")
 	RealityManager.reality_changed.connect(_note_reality)

@@ -57,6 +57,15 @@ func present(reality: int) -> bool:
 	return reality < 0 or merged or reality == active
 
 
+func show_ghost(on: bool) -> void:
+	## Instability distortion: briefly show the other reality's layers (visuals only, collision untouched)
+	if merged:
+		return
+	for layer in _layers:
+		if is_instance_valid(layer.node) and layer.reality != active:
+			(layer.node as Node3D).visible = on
+
+
 func _apply() -> void:
 	for layer in _layers:
 		if is_instance_valid(layer.node):

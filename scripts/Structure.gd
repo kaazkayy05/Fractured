@@ -205,7 +205,13 @@ func _break() -> void:
 			_mat.albedo_color = Palette.CHARCOAL
 			_mat.emission_enabled = false
 	FX.sphere(get_parent(), global_position, maxf(size.x, size.y) * 0.8, Palette.AMBER, 0.3)
+	InstabilityManager.structure_collapsed()     # Zion: structural destruction +20 instability
 	collapsed.emit(self)
+
+
+func is_unstable() -> bool:
+	## damaged but still standing: enemy attacks that hit it raise instability (Zion)
+	return not broken and not _breaking and stability < max_stability
 
 
 func distance_to_point(p: Vector3) -> float:

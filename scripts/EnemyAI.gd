@@ -2,14 +2,24 @@ class_name EnemyAI
 extends CharacterBody3D
 ## EnemyAI.gd — ENEMY STATE. Four enemy types, each reading RealityManager and InstabilityManager:
 ##   DRONE     Nova security drone. NOVA: armoured (x0.6), keeps range and fires bolts.
-##             VEYRA: its targeting decays, armour drops, it rushes in for melee.
-##   ELITE     Command drone (amber). NOVA: heavy armour (x0.5), 3-round bursts. VEYRA: dash strikes.
+##             VEYRA: out of its reality: it can't attack, its armour drops.
+##   ELITE     Command drone (amber). NOVA: heavy armour (x0.5), 3-round bursts. VEYRA: passive, no armour.
 ##   CREATURE  Veyra beast (ground). VEYRA: bark armour (x0.6), fast, telegraphed lunge.
-##             NOVA: disoriented by Nova's rules: slow, no armour, takes +25% damage.
+##             NOVA: out of its reality: can't attack, no armour, takes +25% damage.
 ##   GUARDIAN  Reactor guardian boss (ground, 4 m). Shielded until a convergence node breaks it.
 ##             NOVA: bolt volleys. VEYRA: telegraphed ground slam.
-## So every fight asks "which reality makes my target weak?" Higher instability = faster, more aggressive.
-## Kills lower instability and drop energy (and sometimes health).
+## So every fight asks "which reality makes my target weak?"  Kills drop energy (and sometimes health).
+##
+## REALITY-BASED ENEMY BEHAVIOR (Zion), reads RealityManager + InstabilityManager:
+##   Enemies attack only in their own reality: drones / elites are Nova enemies, creatures are Veyra enemies
+##   (both attack in the merged city; the Reactor Guardian boss fights in both, it is the boss exception).
+##   Out of their reality they don't attack: they drift back to their patrol / home and are easy to hit.
+##   Nova enemies fire ranged bolts (drone: 8 damage every 2 s) and patrol a fixed loop around their spawn.
+##   Veyra creatures chase hard and lunge for 15. Health 50-100 (drone 50, creature 100, elite 100; the boss
+##   and the Scene 1 training drones are tutorial / boss exceptions).
+##   Detect the player within 10 m; 3 s after a Reality Shift they lose track unless the target is still in range.
+##   60+ instability: detect at 15 m, +50% attack range, -25% attack cooldowns, red eyes.
+##   Target the nearest of the player and an active echo. Attacks that hit an unstable structure add +5 instability.
 
 signal died(e: EnemyAI)
 
@@ -17,6 +27,17 @@ enum Kind { DRONE, GUARDIAN, CREATURE, ELITE }
 
 const MIN_GAP_FERAL := 1.3        # flying enemies never get closer than this (horizontal) to the player
 const MIN_GAP_NOVA := 1.8
+const DETECT_RANGE := 10.0
+const DETECT_RANGE_HIGH := 15.0
+const LOSE_TRACK_TIME := 3.0
+const HIGH_RANGE_MULT := 1.5      # 60+ instability: attack range +50%
+const HIGH_COOLDOWN_MULT := 0.75  # 60+ instability: cooldowns -25%
+const DRONE_DAMAGE := 8.0
+const DRONE_COOLDOWN := 2.0
+const DRONE_RANGE := 16.0
+const CREATURE_DAMAGE := 15.0
+const PATROL_RADIUS := 5.0
+const PATROL_SPEED := 2.0
 enum State { IDLE, CHASE, STUNNED, DEAD }
 
 var kind := Kind.DRONE
@@ -24,7 +45,12 @@ var max_hp := 40.0
 var hp := 40.0
 var radius := 0.45
 var state := State.IDLE
-var aggro_range := 18.0
+var aggro_range := -1.0           # > 0: scripted override (story ambushes, the boss); otherwise 10 m / 15 m
+var extra := false                # spawned by high instability (Location.spawn_extra)
+var lost_t := 0.0                 # > 0: counting down after a Reality Shift
+var _patrol: Array = []
+var _patrol_i := 0
+var _rm := 1.0                    # attack range multiplier (1.5 at high instability)
 var alive := true
 var shield := false               # guardian: convergence shield
 var home := Vector3.ZERO          # guardian stays near the core
@@ -63,7 +89,7 @@ var _seen_damage := false
 static func make_drone() -> EnemyAI:
 	var e := EnemyAI.new()
 	e.kind = Kind.DRONE
-	e.max_hp = 40.0
+	e.max_hp = 50.0
 	e.radius = 0.5
 	return e
 
@@ -80,7 +106,7 @@ static func make_training() -> EnemyAI:
 static func make_elite() -> EnemyAI:
 	var e := EnemyAI.new()
 	e.kind = Kind.ELITE
-	e.max_hp = 110.0
+	e.max_hp = 100.0
 	e.radius = 0.7
 	e.hover = 1.8
 	e.drop_energy = 30.0
@@ -92,7 +118,7 @@ static func make_elite() -> EnemyAI:
 static func make_creature() -> EnemyAI:
 	var e := EnemyAI.new()
 	e.kind = Kind.CREATURE
-	e.max_hp = 70.0
+	e.max_hp = 100.0
 	e.radius = 0.8
 	e.hover = 0.0
 	e.drop_energy = 15.0
@@ -203,13 +229,91 @@ func _ready() -> void:
 			_tag.position.y = _bar.position.y + 0.25
 			add_child(_tag)
 	_strafe = 1.0 if randf() > 0.5 else -1.0
+	RealityManager.shifted.connect(_on_shift)
+	if (kind == Kind.DRONE or kind == Kind.ELITE) and not training:
+		# Nova enemies patrol a fixed square loop around their spawn point
+		var a0 := randf() * TAU
+		for i in 4:
+			var a := a0 + i * TAU / 4.0
+			_patrol.append(spawn_pos + Vector3(cos(a), 0, sin(a)) * PATROL_RADIUS)
 
 
 func _target() -> Node3D:
-	var echo := get_tree().get_first_node_in_group("echo") as Node3D
-	if echo and echo.visible and echo.global_position.distance_to(global_position) < 12.0:
-		return echo
-	return get_tree().get_first_node_in_group("player") as Node3D
+	## the nearest of the player and any active (visible) echo
+	var best := get_tree().get_first_node_in_group("player") as Node3D
+	var best_d := best.global_position.distance_to(global_position) if best else INF
+	for n in get_tree().get_nodes_in_group("echo"):
+		var echo := n as Node3D
+		if echo and echo.is_visible_in_tree():
+			var d := echo.global_position.distance_to(global_position)
+			if d < best_d:
+				best = echo
+				best_d = d
+	return best
+
+
+func home_reality() -> int:
+	## which reality this enemy belongs to (-1 = both: the boss)
+	match kind:
+		Kind.DRONE, Kind.ELITE:
+			return RealityManager.Reality.NOVA
+		Kind.CREATURE:
+			return RealityManager.Reality.VEYRA
+	return -1
+
+
+func in_own_reality() -> bool:
+	var h := home_reality()
+	return h < 0 or RealityManager.merged or RealityManager.active == h
+
+
+func detect_range() -> float:
+	if aggro_range > 0.0:
+		return aggro_range                  # scripted ambush / boss arena
+	return DETECT_RANGE_HIGH if InstabilityManager.is_high() else DETECT_RANGE
+
+
+func _on_shift(_r: int) -> void:
+	if alive and state == State.CHASE:
+		lost_t = LOSE_TRACK_TIME
+
+
+func _lose_track() -> void:
+	state = State.IDLE
+	_windup = 0.0
+	_lunge_t = 0.0
+	_burst_left = 0
+	_shot_windup = 0.0
+	if _bar:
+		_bar.visible = false
+
+
+func _idle_move(delta: float) -> void:
+	## Nova flyers patrol their fixed loop; anything else drifts back to where it spawned.
+	var goal := spawn_pos
+	if not _patrol.is_empty():
+		goal = _patrol[_patrol_i]
+		var dd := goal - global_position
+		if Vector2(dd.x, dd.z).length() < 0.7:
+			_patrol_i = (_patrol_i + 1) % _patrol.size()
+	var d := goal - global_position
+	var hv := Vector3(d.x, 0, d.z)
+	var mv := hv.limit_length(1.0) * PATROL_SPEED if hv.length() > 0.8 else Vector3.ZERO
+	if is_ground():
+		var vy := velocity.y - 20.0 * get_physics_process_delta_time()
+		if is_on_floor() and vy < -1.0:
+			vy = -1.0
+		velocity = mv + _knock
+		velocity.y = vy
+	else:
+		velocity = mv + _knock
+		velocity.y = (goal.y - global_position.y) * 2.0
+	move_and_slide()
+	if rig:
+		rig.walk(clampf(mv.length() / 5.0, 0.0, 1.0))
+	if mv.length() > 0.3:
+		var b := Basis.looking_at(mv.normalized(), Vector3.UP)
+		global_basis = global_basis.slerp(b, clampf(delta * 4.0, 0.0, 1.0)).orthonormalized()
 
 
 func _feral() -> bool:
@@ -244,8 +348,10 @@ func _physics_process(delta: float) -> void:
 	var to := aim - center()
 	var dist := to.length()
 	var flat := Vector3(to.x, 0, to.z)
-	var aggression := 1.0 + 0.6 * InstabilityManager.ratio()
-	attack_cd -= delta * aggression
+	var high := InstabilityManager.is_high()
+	var aggression := 1.2 if high else 1.0
+	_rm = HIGH_RANGE_MULT if high else 1.0
+	attack_cd -= delta / (HIGH_COOLDOWN_MULT if high else 1.0)
 	_knock = _knock.move_toward(Vector3.ZERO, 20.0 * delta)
 	if is_ground() and global_position.y < spawn_pos.y - 10.0:
 		global_position = spawn_pos          # fell out of the level
@@ -264,14 +370,23 @@ func _physics_process(delta: float) -> void:
 		if rig:
 			rig.walk(0.0)
 		return
+	# 3 s after a Reality Shift: lose track unless the target is still in sight in this enemy's reality
+	if state == State.CHASE and lost_t > 0.0:
+		lost_t -= delta
+		if lost_t <= 0.0 and (dist > detect_range() or not in_own_reality()):
+			_lose_track()
 	if state == State.IDLE:
-		if dist < aggro_range:
+		if dist < detect_range() and in_own_reality():
 			_alert()
 		else:
-			if is_ground():
-				velocity = Vector3(0, -9.0, 0)
-				move_and_slide()
+			_idle_move(delta)
 			return
+	if not in_own_reality():
+		_windup = 0.0
+		_lunge_t = 0.0
+		_burst_left = 0
+		_idle_move(delta)                  # out of its reality: no attacks, drift back home
+		return
 
 	var desired := Vector3.ZERO
 	match kind:
@@ -350,20 +465,13 @@ func _alert() -> void:
 
 func _drone_ai(delta: float, target: Node3D, aim: Vector3, dist: float, flat: Vector3, aggression: float) -> Vector3:
 	var desired := Vector3.ZERO
-	if _feral():
-		desired = flat.normalized() * 6.0 * aggression
-		if dist < 1.7 and attack_cd <= 0.0:
-			_melee(target, 6.0 if training else 12.0)
-			attack_cd = 1.3
-			_knock = -flat.normalized() * 5.0
-		return desired
-
+	# (only runs in Nova / the merged city: out of its reality a drone doesn't attack, see _physics_process)
 	if readable_nova_shots:
 		if _shot_windup > 0.0:
 			_shot_windup = maxf(0.0, _shot_windup - delta)
 			if _shot_windup == 0.0:
-				_fire(aim, 8.0, 13.0)
-				attack_cd = 1.9
+				_fire(aim, DRONE_DAMAGE, 13.0)
+				attack_cd = DRONE_COOLDOWN
 				_shot_recovery = 1.25
 			return Vector3.ZERO
 		if _shot_recovery > 0.0:
@@ -380,59 +488,38 @@ func _drone_ai(delta: float, target: Node3D, aim: Vector3, dist: float, flat: Ve
 		desired = -flat.normalized() * 3.0
 	desired += side * 2.2
 
-	if attack_cd <= 0.0 and dist < 16.0:
+	if attack_cd <= 0.0 and dist < DRONE_RANGE * _rm:
 		if readable_nova_shots:
 			_shot_windup = 0.35
 			return Vector3.ZERO
-		_fire(aim, 4.0 if training else 8.0, 11.0 if training else 13.0)
-		attack_cd = 2.6 if training else 1.9
+		_fire(aim, 4.0 if training else DRONE_DAMAGE, 11.0 if training else 13.0)
+		attack_cd = 2.6 if training else DRONE_COOLDOWN
 	return desired
 
 
 func _elite_ai(delta: float, target: Node3D, aim: Vector3, dist: float, flat: Vector3, aggression: float) -> Vector3:
+	## Nova command drone: keeps range and fires 3-round bursts (only in Nova / the merged city)
 	var desired := Vector3.ZERO
-	if _feral():
-		# dash strikes: wind up, then a fast dash through the player
-		if _lunge_t > 0.0:
-			_lunge_t -= delta
-			if not _lunge_hit and dist < 2.0:
-				_lunge_hit = true
-				_melee(target, 18.0)
-			return _lunge_dir * 14.0
-		if _windup > 0.0:
-			_windup -= delta
-			if _windup <= 0.0:
-				_lunge_t = 0.45
-				_lunge_hit = false
-				_lunge_dir = flat.normalized()
-			return Vector3.ZERO
-		desired = flat.normalized() * 4.5 * aggression
-		if dist < 7.0 and attack_cd <= 0.0:
-			_windup = 0.55
-			attack_cd = 2.4
-			Sound.play("sfx_elite_dash", center())
-			FX.ring(get_parent(), global_position - Vector3(0, 1.0, 0), 1.4, Palette.AMBER, 0.5)
-	else:
-		_strafe_t -= delta
-		if _strafe_t <= 0.0:
-			_strafe_t = randf_range(2.0, 3.5)
-			_strafe = -_strafe
-		var side := flat.normalized().cross(Vector3.UP) * _strafe
-		if dist > 10.0:
-			desired = flat.normalized() * 3.5 * aggression
-		elif dist < 6.0:
-			desired = -flat.normalized() * 2.5
-		desired += side * 1.8
-		if _burst_left > 0:
-			_burst_t -= delta
-			if _burst_t <= 0.0:
-				_burst_left -= 1
-				_burst_t = 0.16
-				_fire(aim, 9.0, 16.0)
-		elif attack_cd <= 0.0 and dist < 18.0:
-			_burst_left = 3
-			_burst_t = 0.0
-			attack_cd = 2.4
+	_strafe_t -= delta
+	if _strafe_t <= 0.0:
+		_strafe_t = randf_range(2.0, 3.5)
+		_strafe = -_strafe
+	var side := flat.normalized().cross(Vector3.UP) * _strafe
+	if dist > 10.0:
+		desired = flat.normalized() * 3.5 * aggression
+	elif dist < 6.0:
+		desired = -flat.normalized() * 2.5
+	desired += side * 1.8
+	if _burst_left > 0:
+		_burst_t -= delta
+		if _burst_t <= 0.0:
+			_burst_left -= 1
+			_burst_t = 0.16
+			_fire(aim, 9.0, 16.0)
+	elif attack_cd <= 0.0 and dist < 18.0 * _rm:
+		_burst_left = 3
+		_burst_t = 0.0
+		attack_cd = 2.4
 	return desired
 
 
@@ -440,18 +527,13 @@ func _creature_ai(delta: float, target: Node3D, dist: float, flat: Vector3, aggr
 	var dir := flat.normalized()
 	if _side_t > 0.0:
 		dir = (dir * 0.3 + _side_dir).normalized()
-	if not _feral():
-		# Nova: disoriented, slow, weak bite
-		if dist < 2.0 and attack_cd <= 0.0:
-			attack_cd = 1.6
-			rig.snap()
-			_melee(target, 8.0)
-		return dir * 3.0 * aggression if dist > 1.6 else Vector3.ZERO
+	# Veyra hunter (only in Veyra / the merged city): chase hard, telegraphed lunge for 15
 	if _lunge_t > 0.0:
 		_lunge_t -= delta
-		if not _lunge_hit and dist < 1.9:
+		_hit_structures(center() + _lunge_dir * 0.8, 1.2)
+		if not _lunge_hit and dist < 1.9 * _rm:
 			_lunge_hit = true
-			_melee(target, 16.0)
+			_melee(target, CREATURE_DAMAGE)
 		return _lunge_dir * 11.0
 	if _windup > 0.0:
 		_windup -= delta
@@ -462,7 +544,7 @@ func _creature_ai(delta: float, target: Node3D, dist: float, flat: Vector3, aggr
 			rig.snap()
 			Sound.play("sfx_creature_bite", center())
 		return Vector3.ZERO
-	if dist < 5.0 and attack_cd <= 0.0:
+	if dist < 5.0 * _rm and attack_cd <= 0.0:
 		_windup = 0.45
 		_lunge_dir = flat.normalized()
 		attack_cd = 2.2
@@ -494,7 +576,10 @@ func _guardian_ai(_delta: float, target: Node3D, aim: Vector3, flat: Vector3, ag
 
 func _update_look() -> void:
 	if _eye:
-		var c: Color = Palette.FOREST.lightened(0.25) if _feral() else Palette.AMBER
+		# amber = in its reality, dim green = out of its reality (passive), red = enraged by 60+ instability
+		var c: Color = Palette.FOREST.lightened(0.25) if not in_own_reality() else Palette.AMBER
+		if in_own_reality() and InstabilityManager.is_high():
+			c = Color(1.0, 0.18, 0.12)
 		if training:
 			c = Palette.CYAN
 		if _flash > 0.0:
@@ -512,6 +597,14 @@ func _update_look() -> void:
 		_bar._last = -1.0 if _bar.armour != _bar.get_meta("arm", false) else _bar._last
 		_bar.set_meta("arm", _bar.armour)
 		_bar.set_value(hp / max_hp)
+
+
+func _hit_structures(at: Vector3, r: float) -> void:
+	## an enemy attack landing on an unstable (damaged) structure adds +5 instability (rate-limited per structure)
+	for n in get_tree().get_nodes_in_group("structure"):
+		var st := n as Structure
+		if st and st.is_present() and st.is_unstable() and st.distance_to_point(at) < r:
+			InstabilityManager.enemy_hit_structure(st)
 
 
 func _melee(target: Node3D, dmg: float) -> void:
@@ -546,6 +639,7 @@ func _slam(at: Vector3) -> void:
 		return
 	Sound.play("sfx_slam", at, 2.0)
 	FX.sphere(get_parent(), at, 3.0, Palette.AMBER, 0.3)
+	_hit_structures(at, 3.0)
 	var p := get_tree().get_first_node_in_group("player") as Player
 	if p and p.global_position.distance_to(at) < 3.0:
 		p.take_damage(25.0, self)
@@ -631,7 +725,6 @@ func _die() -> void:
 	alive = false
 	state = State.DEAD
 	remove_from_group("enemy")
-	InstabilityManager.add(-4.0)
 	var drop_at := global_position - Vector3(0, hover * 0.6, 0)
 	if drop_energy > 0.0:
 		var pk := Pickup.make_energy(drop_energy)

@@ -14,6 +14,8 @@ var one_shot := true
 var show_marker := true
 var marker_height := 2.0
 var callback := Callable()
+var action := "interact"        # input action that uses it (stabilizers use "stabilize" / X)
+var key_label := "E"
 var _marker: MeshInstance3D
 var _t := 0.0
 

@@ -181,6 +181,186 @@ func check_guard_and_drone_gap(d: EnemyAI) -> void:
 	ok(gap > 1.0, "S1 a drone on the player's head moves off it (gap %.2f m)" % gap)
 
 
+func inst_set(v: float) -> void:
+	InstabilityManager.add(v - InstabilityManager.value)
+
+
+func _fwd_flat() -> Vector3:
+	var f := player.aim_forward()
+	f.y = 0.0
+	return f.normalized()
+
+
+func check_zion() -> void:
+	## Zion's mechanics: Reality-Based Enemy Behavior + the Instability System
+	await flush()
+	if player.dead:
+		player.revive()
+		hud.hide_overlay()
+	var L := loc()
+	Stabilizer._taught = true      # the first-time tutorial card would pause the game mid-check
+	await reality(NOVA)
+	inst_set(0.0)
+	# --- health 50-100
+	ok(EnemyAI.make_drone().max_hp == 50.0 and EnemyAI.make_creature().max_hp == 100.0 and EnemyAI.make_elite().max_hp == 100.0,
+		"Z enemy health: drone 50, creature 100, elite 100")
+	# --- detection 10 m (15 m at 60+)
+	var base := player.global_position
+	var f := _fwd_flat()
+	var d := L.spawn("drone", base + f * 12.0 + Vector3(0, 1.5, 0))
+	d._patrol.clear()
+	await frames(20)
+	ok(d.state == EnemyAI.State.IDLE, "Z drone 12 m away does not detect the player (%.1f m)" % d.center().distance_to(base + Vector3(0, 1, 0)))
+	d.global_position = base + f * 8.0 + Vector3(0, 1.5, 0)
+	await frames(5)
+	ok(d.state == EnemyAI.State.CHASE, "Z drone 8 m away detects the player")
+	d._lose_track()
+	inst_set(65.0)
+	d.global_position = base + f * 14.0 + Vector3(0, 1.5, 0)
+	await frames(5)
+	ok(d.state == EnemyAI.State.CHASE and d.detect_range() == 15.0, "Z at 60+ instability a drone 14 m away detects the player")
+	# --- 60+: extra enemies every 20 s, at most 3
+	L._extra_t = L.EXTRA_EVERY - 0.2
+	await frames(30)
+	await flush()
+	ok(L.extras_alive() >= 1, "Z at 60+ instability an extra enemy came through (%d)" % L.extras_alive())
+	for i in 5:
+		L._extra_t = L.EXTRA_EVERY
+		await frames(3)
+	ok(L.extras_alive() == L.EXTRA_MAX, "Z never more than %d extras (%d)" % [L.EXTRA_MAX, L.extras_alive()])
+	for e in L._extras:
+		if is_instance_valid(e):
+			(e as EnemyAI).take_damage(9999.0, true)
+	inst_set(0.0)
+	await frames(10)
+	# --- lose track 3 s after a shift
+	d.global_position = base + f * 6.0 + Vector3(0, 1.5, 0)
+	d._alert()
+	await reality(VEYRA)
+	RealityManager.shifted.emit(VEYRA)
+	await frames(30)
+	ok(d.state == EnemyAI.State.CHASE, "Z right after a shift the drone is still tracking")
+	await frames(190)
+	ok(d.state == EnemyAI.State.IDLE, "Z 3 s after a shift the drone lost track")
+	# --- attacks only in their own reality
+	inst_set(0.0)
+	d.global_position = base + f * 6.0 + Vector3(0, 1.5, 0)
+	d._alert()
+	var bolts := [0]
+	var count_bolts := func(n: Node):
+		if n is Projectile:
+			bolts[0] += 1
+	get_tree().node_added.connect(count_bolts)
+	for i in 4:
+		d.attack_cd = 0.0
+		await frames(15)
+	ok(bolts[0] == 0, "Z a Nova drone doesn't fire while Veyra is active (%d bolts)" % bolts[0])
+	await reality(NOVA)
+	await flush()          # back in Nova near the plaza: Voss has a line (dialogue pauses the game)
+	d.global_position = base + f * 6.0 + Vector3(0, 1.5, 0)
+	d._alert()
+	for i in 4:
+		d.attack_cd = 0.0
+		await frames(15)
+	ok(bolts[0] > 0, "Z the same drone fires in Nova (%d bolts)" % bolts[0])
+	get_tree().node_added.disconnect(count_bolts)
+	# --- nearest of player / echo
+	var fake := Node3D.new()
+	L.add_child(fake)
+	fake.global_position = d.global_position + f * 1.5
+	fake.add_to_group("echo")
+	ok(d._target() == fake, "Z an echo closer than the player is targeted")
+	fake.queue_free()
+	d.take_damage(9999.0, true)
+	var c := L.spawn("creature", base + f * 2.5)
+	await frames(10)
+	var h0 := player.health
+	c._alert()
+	for i in 4:
+		c.attack_cd = 0.0
+		await frames(20)
+	ok(player.health >= h0, "Z a Veyra creature doesn't attack while Nova is active (health %.0f -> %.0f)" % [h0, player.health])
+	c.take_damage(9999.0, true)
+	await frames(10)
+	# --- instability sources: collapse +20, enemy fire on an unstable structure +5
+	await flush()
+	var st := L.structure(base + f * 4.0 + Vector3(0, 1.0, 0), Vector3(1, 2, 1), Palette.SILVER)
+	await frames(3)
+	inst_set(0.0)
+	st.apply_damage(500.0)
+	await frames(10)
+	ok(absf(InstabilityManager.value - 20.0) < 1.0, "Z a structure collapse adds 20 (%.1f)" % InstabilityManager.value)
+	var st2 := L.structure(base + f * 5.0 + Vector3(0, 1.0, 0), Vector3(2, 2, 0.5), Palette.SILVER, Structure.Mode.COLLAPSE, 60.0)
+	await frames(3)
+	inst_set(0.0)
+	var p := Projectile.new()
+	L.add_child(p)
+	p.global_position = st2.global_position + f * 2.0
+	p.velocity = -f * 13.0
+	await frames(30)
+	ok(absf(InstabilityManager.value - 5.0) < 1.0, "Z an enemy bolt hitting a damaged structure adds 5 (%.1f)" % InstabilityManager.value)
+	st2.queue_free()
+	# --- thresholds 30 / 60 / 90 and the overlap
+	var levels: Array = []
+	var rec := func(l: int): levels.append(l)
+	InstabilityManager.threshold_changed.connect(rec)
+	inst_set(35.0)
+	inst_set(65.0)
+	inst_set(95.0)
+	InstabilityManager.threshold_changed.disconnect(rec)
+	ok(levels == [30, 60, 90], "Z thresholds 30 / 60 / 90 fire (%s)" % [levels])
+	L.allow_instability_spawns = false
+	await flush()
+	player.health = player.max_health
+	var hp_before := player.health
+	await frames(180)
+	var lost := hp_before - player.health
+	ok(lost >= 4.0 and lost <= 8.0, "Z at 90+ the overlap hurts ~2 per second (%.1f over 3 s)" % lost)
+	L.allow_instability_spawns = true
+	# --- stabilizer: hold X 2 s, -30, 3 uses per district
+	var stab: Stabilizer = null
+	var best := INF
+	for n in get_tree().get_nodes_in_group("stabilizer"):
+		var sd := (n as Node3D).global_position.distance_to(player.global_position)
+		if sd < best:
+			best = sd
+			stab = n
+	ok(stab != null, "Z the district has stabilizers")
+	if stab:
+		inst_set(80.0)
+		player.teleport(stab.global_position + Vector3(1.2, 0.2, 0))
+		await frames(10)
+		await flush()          # first time near one: tutorial card
+		inst_set(80.0)
+		var left0 := InstabilityManager.stabilizers_left
+		Input.action_press("stabilize")
+		await frames(140)
+		Input.action_release("stabilize")
+		ok(InstabilityManager.stabilizers_left == left0 - 1 and InstabilityManager.value < 52.0,
+			"Z holding X at a stabilizer removes 30 (80 -> %.1f, uses %d -> %d)" % [InstabilityManager.value, left0, InstabilityManager.stabilizers_left])
+		InstabilityManager.stabilizers_left = 0
+		var v0 := InstabilityManager.value
+		ok(not InstabilityManager.stabilize() and InstabilityManager.value == v0 and not stab.can_use(), "Z a 4th stabilizer use is refused")
+		InstabilityManager.stabilizers_left = InstabilityManager.STABILIZER_USES
+	# --- critical: 100 starts a 30 s countdown, lowering it cancels
+	var lost_game := [false]
+	var on_crit := func(): lost_game[0] = true
+	InstabilityManager.critical.connect(on_crit)
+	InstabilityManager.critical_enabled = true
+	inst_set(100.0)
+	await frames(2)
+	ok(InstabilityManager.countdown > 28.0, "Z at 100 in a critical event a 30 s countdown starts (%.1f)" % InstabilityManager.countdown)
+	inst_set(85.0)
+	await frames(2)
+	ok(InstabilityManager.countdown < 0.0 and not lost_game[0], "Z lowering instability cancels the countdown")
+	InstabilityManager.critical_enabled = false
+	InstabilityManager.critical.disconnect(on_crit)
+	inst_set(0.0)
+	player.health = player.max_health
+	await frames(5)
+	await flush()
+
+
 func check_city_edges() -> void:
 	## Nova's raised decks: railings exist, a player who ends up on the ground below can climb a deck edge,
 	## and is put back on the walkway automatically if they stay down there.
@@ -433,6 +613,7 @@ func _run() -> void:
 	ok(player.has_ability("echo"), "S3 echo unlocked")
 	var cs := CityStreetsPos
 	await check_city_edges()
+	await check_zion()
 	player.teleport(cs.FRACTURE + Vector3(0, 0.8, 14))
 	await frames(10)
 	await flush()
@@ -474,6 +655,8 @@ func _run() -> void:
 	await flush()
 	# ---- Scene 4
 	ok(await wait_loaded(4), "Scene 4 (Transit Station) loaded")
+	ok(InstabilityManager.stabilizers_left == InstabilityManager.STABILIZER_USES and InstabilityManager.value < 10.0,
+		"Z new district: meter reset (%.1f), stabilizer uses back to %d" % [InstabilityManager.value, InstabilityManager.stabilizers_left])
 	await flush()
 	await settle("S4 spawn (concourse)")
 	await shot("S4 spawn")

@@ -58,6 +58,8 @@ func _on_body(body: Node) -> void:
 		return
 	if body is EnemyAI:
 		return
+	if body is Structure and (body as Structure).is_unstable():
+		InstabilityManager.enemy_hit_structure(body)      # Zion: enemy fire on unstable structures +5
 	if body is Player:
 		var pl := body as Player
 		if pl.defense and pl.defense.block_projectile(self):

@@ -14,6 +14,7 @@ const KEYS := {
 	"chain_reaction": [KEY_G],        # Environmental Chain Reaction (Megan)
 	"echo": [KEY_C],                  # Echo Projection (Kayla)
 	"recall": [KEY_V],                # Rift Recall (Kayla)
+	"stabilize": [KEY_X],             # Stabilizer, hold 2 s (Zion)
 	"weapon_baton": [KEY_1],
 	"weapon_blaster": [KEY_2],
 	"switch_weapon": [KEY_TAB],

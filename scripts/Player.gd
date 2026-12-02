@@ -327,7 +327,7 @@ func _interaction(delta: float) -> void:
 	if h:
 		if best is Interactable:
 			var it := best as Interactable
-			h.set_prompt(("[Hold E] " if it.hold_time > 0.0 else "[E] ") + it.prompt, _hold_t / it.hold_time if it.hold_time > 0.0 else -1.0)
+			h.set_prompt(("[Hold %s] " if it.hold_time > 0.0 else "[%s] ") % it.key_label + it.prompt, _hold_t / it.hold_time if it.hold_time > 0.0 else -1.0)
 		elif best is Structure:
 			h.set_prompt((best as Structure).prompt())
 		elif can_climb():
@@ -338,18 +338,18 @@ func _interaction(delta: float) -> void:
 		return
 	if best is Interactable and (best as Interactable).hold_time > 0.0:
 		var it := best as Interactable
-		if Input.is_action_pressed("interact"):
+		if Input.is_action_pressed(it.action):
 			_hold_t += delta
 			if _hold_t >= it.hold_time:
 				_hold_t = 0.0
 				it.use()
 		else:
 			_hold_t = 0.0
-	elif Input.is_action_just_pressed("interact"):
-		if best is Interactable:
+	elif best is Interactable:
+		if Input.is_action_just_pressed((best as Interactable).action):
 			(best as Interactable).use()
-		elif best is Structure:
-			(best as Structure).manipulate()
+	elif best is Structure and Input.is_action_just_pressed("interact"):
+		(best as Structure).manipulate()
 
 
 var _ledge := Vector3.INF
@@ -443,6 +443,8 @@ func take_damage(amount: float, source: Node = null, unblockable := false) -> vo
 	if amount <= 0.0:
 		return
 	health = maxf(0.0, health - amount)
+	if _hold_target is Stabilizer:
+		_hold_t = 0.0                     # a hit interrupts a stabilizer activation
 	_hurt = 0.25
 	_since_hurt = 0.0
 	rig.flash(Color(1, 0.2, 0.15), 0.2)

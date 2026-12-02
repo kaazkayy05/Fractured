@@ -5,6 +5,7 @@ extends Node3D
 var radius := 2.0
 var height := 3.0
 var dps := 20.0
+var reality := -1
 var sources: Array = []
 var active := true
 var _vis: MeshInstance3D
@@ -29,6 +30,11 @@ func _check() -> void:
 
 func _physics_process(delta: float) -> void:
 	if not active:
+		return
+	# a hazard belongs to one reality (-1 = both); at 90+ instability (overlap) both realities' hazards are live
+	var live := RealityManager.present(reality) or InstabilityManager.is_overlap()
+	_vis.visible = live
+	if not live:
 		return
 	_t += delta
 	_vis.scale = Vector3.ONE * (1.0 + 0.04 * sin(_t * 30.0))

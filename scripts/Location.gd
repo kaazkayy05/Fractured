@@ -17,6 +17,12 @@ var respawn_point := Vector3.ZERO
 var respawn_yaw := 0.0
 var enemies: Array = []
 var _triggers: Array = []      # [{pos, radius, cb, once, reality}]
+## Instability System (Zion): at 60+ a district with combat spawns 1 extra enemy every 20 s (max 3 alive)
+const EXTRA_EVERY := 20.0
+const EXTRA_MAX := 3
+var allow_instability_spawns := false
+var _extras: Array = []
+var _extra_t := 0.0
 var _env: WorldEnvironment
 
 
@@ -49,6 +55,9 @@ var _steps: Array = []          # [[text, done], ...]
 
 func set_scene(n: int, objective: String) -> void:
 	scene_no = n
+	InstabilityManager.new_district()      # each chapter is a district with its own meter and stabilizer uses
+	_extras.clear()
+	_extra_t = 0.0
 	for k in UNLOCKS:
 		if k <= n:
 			player.unlock(UNLOCKS[k])
@@ -615,11 +624,12 @@ func clear_enemies() -> void:
 	enemies.clear()
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	if player == null:
 		return
 	if player.global_position.y < kill_y and not player.dead:
 		on_fell()
+	_instability_spawns(delta)
 	for t in _triggers:
 		if not t.active or not RealityManager.present(t.reality):
 			continue
@@ -627,6 +637,61 @@ func _physics_process(_delta: float) -> void:
 			if t.once:
 				t.active = false
 			(t.cb as Callable).call()
+
+
+func _instability_spawns(delta: float) -> void:
+	_extras = _extras.filter(func(e): return is_instance_valid(e) and (e as EnemyAI).alive)
+	if not allow_instability_spawns or not InstabilityManager.is_high() or player.dead or not player.control_enabled:
+		_extra_t = 0.0
+		return
+	_extra_t += delta
+	if _extra_t < EXTRA_EVERY:
+		return
+	_extra_t = 0.0
+	if _extras.size() >= EXTRA_MAX:
+		return
+	var e := spawn_extra()
+	if e:
+		toast("Instability is tearing reality open: another hostile came through.", 2.5)
+
+
+func spawn_extra() -> EnemyAI:
+	## One extra enemy from the active reality (drone in Nova, creature in Veyra), 12-20 m away, behind the player
+	## when possible, on solid floor. Extras hunt the player right away and don't count toward wave objectives.
+	var kind := "drone" if RealityManager.is_nova() else "creature"
+	if RealityManager.merged:
+		kind = "drone" if _extras.size() % 2 == 0 else "creature"
+	var back := -player.aim_forward()
+	for i in 12:
+		var ang := randf_range(-1.1, 1.1) if i < 8 else randf_range(-PI, PI)
+		var dir := back.rotated(Vector3.UP, ang)
+		var p := player.global_position + dir * randf_range(12.0, 20.0)
+		var g := ground(p + Vector3(0, 4.0, 0), 2.0, 10.0)
+		if g == p + Vector3(0, 4.0, 0) or absf(g.y - player.global_position.y) > 4.0:
+			continue
+		var e := spawn(kind, g + (Vector3(0, 3.0, 0) if kind == "drone" else Vector3(0, 0.1, 0)))
+		e.extra = true
+		_extras.append(e)
+		e._alert()
+		Sound.play("sfx_alert", e.center(), 0.0, 0.1, 0)
+		FX.ring(self, g + Vector3(0, 0.1, 0), 2.0, Palette.VIOLET, 0.6)
+		return e
+	return null
+
+
+func extras_alive() -> int:
+	return _extras.filter(func(e): return is_instance_valid(e) and (e as EnemyAI).alive).size()
+
+
+func add_stabilizer(pos: Vector3) -> Stabilizer:
+	## A player stabilizer ([X], hold 2 s, -30 instability, 3 uses per district shared by all stabilizers).
+	## Placed on the nearest floor at that height; it re-snaps to the floor when the reality changes.
+	var p := floor_near(pos, 3.0)
+	var s := Stabilizer.new()
+	s.base = p
+	add_child(s)
+	s.global_position = p
+	return s
 
 
 func on_fell() -> void:

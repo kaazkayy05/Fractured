@@ -62,7 +62,7 @@ func _physics_process(delta: float) -> void:
 		player.take_damage(5.0 * delta, null, true)
 		if _hurt_t > 2.0:
 			_hurt_t = 0.0
-			toast("Instability is maxed and the reactor is burning you! Defeat enemies to lower it.", 2.0)
+			toast("Instability is maxed and the reactor is burning you! Hold [X] at a stabilizer to lower it.", 2.0)
 
 
 # ---------------------------------------------------------------- Scene 6
@@ -73,6 +73,9 @@ func _scene6() -> void:
 		"Enter the convergence chamber"])
 	InstabilityManager.rise_per_sec = 0.55
 	place_player(R1 + Palette.bl(-12, -3, 0), -PI / 2)
+	allow_instability_spawns = true
+	add_stabilizer(R1 + Palette.bl(8, -1, 0))
+	add_stabilizer(R2 + Palette.bl(-15, 2, 0))
 	r1_gate = gate(R1 + Palette.bl(12.2, -3, 2.0), Vector3(0.4, 4.0, 4.8))
 	say([
 		["Mira", "(through the seam) Can you hear me? I made it to the reactor's Veyra side. Things from both worlds are tangled together in here."],
@@ -80,7 +83,7 @@ func _scene6() -> void:
 		["Mira", "My grandmother told stories about this place. Our worlds weren't always two. They were split, on purpose, a long time ago."],
 		["Mira", "Defeating the guards seems to calm the reactor. Don't let it boil over."],
 	], func():
-		hud.tutorial("Instability", "The reactor makes INSTABILITY (amber bar) rise on its own here.\n\nShifting, bursts and chain reactions raise it more. Defeating enemies lowers it (-4 each).\n\nIf it maxes out, the reactor burns you. In the final chamber, reaching the critical limit means the realities collapse: game over.")
+		hud.tutorial("Instability", "The reactor makes INSTABILITY (amber bar) rise on its own here.\n\nShifting, bursts, chain reactions and collapses raise it more. Hold [X] at a stabilizer to remove 30 (3 uses per district).\n\nIf it maxes out, the reactor burns you. In the final chamber, hitting 100 starts a 30-second countdown: get it back below 100 in time or the realities collapse.")
 		objective("Defeat the reactor guards. Watch the instability meter.")
 		spawn_wave([R1 + Vector3(-3, 2.5, 1), R1 + Vector3(2, 2.5, 3), R1 + Vector3(5, 3, -2), R1 + Vector3(0, 3, -4),
 			["elite", R1 + Vector3(6, 3.5, 4)]], _r1_cleared, true))
@@ -165,6 +168,8 @@ func _scene7() -> void:
 	InstabilityManager.rise_per_sec = 0.0
 	InstabilityManager.value = maxf(InstabilityManager.value, 30.0)
 	place_player(R3 + Palette.bl(-12.8, 0, 0), -PI / 2)
+	allow_instability_spawns = true
+	add_stabilizer(R3 + Palette.bl(-10, 3.5, 0))
 	var voss := npc(R3 + Palette.bl(-6.5, 0, 0), "Dr. Voss", Palette.SILVER, func(_i): pass, -1, -PI / 2)
 	voss.enabled = false
 	waypoint(R3 + Palette.bl(-6.5, 0, 0), "Dr. Voss")

@@ -72,6 +72,8 @@ func _scene4() -> void:
 		"Power node 03 (collapsed wall)", "Activate the stabilizer (upstairs control room)"])
 	RealityManager.set_reality(NOVA)
 	place_player(Palette.bl(43, -7, 0), PI / 2)
+	allow_instability_spawns = true
+	add_stabilizer(Palette.bl(19, -4, 0))
 	_build_node1()
 	_build_node2()
 	_build_cross_reality_pair()
@@ -337,6 +339,8 @@ func _scene5() -> void:
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	place_player(ground(Palette.bl(-6.5, 6.0, 5.2)), PI)
+	allow_instability_spawns = true
+	add_stabilizer(ground(Palette.bl(-3.5, 4.0, 5.2)))
 	# stabilizer damage in Veyra: collapsed debris + flicker lights
 	for p in [Palette.bl(2, 2, 0.6), Palette.bl(-6, -2, 0.6), Palette.bl(10, 4, 0.6)]:
 		blocker(p, Vector3(1.6, 1.2, 1.4), Palette.VCONCRETE.darkened(0.3), VEYRA)

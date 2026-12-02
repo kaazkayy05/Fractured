@@ -32,6 +32,9 @@ To start at a particular scene for development, run `Godot --path . -- --scene=4
 | C | Echo Projection | Scene 3 |
 | V | Rift Recall | Scene 3 |
 | E / G | Structural Manipulation / Environmental Chain Reaction | Scene 4 |
+| X (hold) | Stabilizer: −30 instability, 3 uses per district | Scene 3 |
+| 1 / 2 / Tab / wheel | Switch baton / blaster | Scene 2 |
+| M | Sound on/off | Scene 1 |
 | F9 | Skip to next scene (testing) | Any scene |
 
 ## Mechanics
@@ -42,7 +45,8 @@ To start at a particular scene for development, run `Godot --path . -- --scene=4
 - **Environmental Chain Reaction (Megan, G):** A 6 m pulse affects connected unstable structures, has a 10-second cooldown, and adds 10 instability for each reaction after the first. Destroying generators can disable linked defenses and doors.
 - **Echo Projection (Kayla, C):** Replays recent movement to distract enemies and activate triggers; the echo lasts 8 seconds. Rift Recall makes its location a teleport anchor.
 - **Rift Recall (Kayla, V):** Costs 25 energy and has a 12-second cooldown. Without an echo, returns to the position from 4 seconds earlier; with an echo, moves to it and refreshes its lifetime by 4 seconds.
-- **Reality-based enemies and instability (Zion):** Enemies respond to the active reality and rising instability. Shifts, bursts, reactions, structure collapses, and enemy damage to structures affect the 0–100 meter. After 10 seconds without an increase, instability decays by 1 every 3 seconds. Distortions begin at 30; enemies intensify at 60; hazards activate at 90. Stabilizers and convergence nodes provide ways to lower it.
+- **Reality-Based Enemy Behavior (Zion, automatic):** Enemies attack only in their own reality: drones and elite drones are Nova enemies (ranged; a drone deals 8 every 2 seconds and patrols a fixed loop), creatures are Veyra enemies (chase and lunge for 15). Out of their reality they don't attack and drift home. Health: drone 50, creature 100, elite 100 (the Reactor Guardian boss and Scene 1 training drones are exceptions). Enemies detect within 10 m and lose track 3 seconds after a Reality Shift. At 60+ instability: detection 15 m, attack range +50%, cooldowns −25%, red eyes. They target the nearest of the player or an echo. Their hits on damaged (unstable) structures add 5 instability.
+- **Instability System (Zion, X near a stabilizer):** Each district (chapter) has a 0–100 meter starting at 0. Shift +5, burst +15, each extra chain reaction +10, structure collapse +20, enemy hit on an unstable structure +5. After 10 seconds without an increase it drops 1 every 3 seconds. 30+: screen distortion and flickers of the other reality. 60+: stronger enemies and 1 extra enemy every 20 seconds (max 3). 90+: dangerous overlap: both realities' hazards are live and the player takes 2 damage per second. Stabilizers: hold X for 2 seconds within 3 m to remove 30, 3 uses per district. In the final encounter, reaching 100 starts a 30-second countdown: lower it below 100 in time or lose. Convergence nodes (Scene 7) also lower it by 25.
 
 ## Direction and architecture
 

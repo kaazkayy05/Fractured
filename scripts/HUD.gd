@@ -73,6 +73,31 @@ var _title_help: VBoxContainer
 var _overlay_mode := ""
 var _credits: Label
 var _credits_t := 0.0
+# Instability System (Zion): distortion overlay, warnings, other-reality flicker
+const DISTORT_SHADER := """shader_type canvas_item;
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
+uniform float amount = 0.0;
+uniform float t = 0.0;
+void fragment() {
+	vec2 uv = SCREEN_UV;
+	float w = amount * 0.0035;
+	uv.x += sin(uv.y * 38.0 + t * 5.0) * w;
+	uv.y += cos(uv.x * 27.0 + t * 3.7) * w * 0.6;
+	float ca = amount * 0.005 * (0.7 + 0.3 * sin(t * 9.0));
+	vec3 col;
+	col.r = texture(screen_tex, uv + vec2(ca, 0.0)).r;
+	col.g = texture(screen_tex, uv).g;
+	col.b = texture(screen_tex, uv - vec2(ca, 0.0)).b;
+	float edge = smoothstep(0.3, 0.75, distance(SCREEN_UV, vec2(0.5)));
+	col = mix(col, col * vec3(1.15, 0.8, 1.3), edge * amount * 0.7);
+	COLOR = vec4(col, 1.0);
+}"""
+var _distort: ColorRect
+var _distort_t := 0.0
+var _inst_warn: Label
+var _inst_level := 0
+var _flicker_in := 6.0
+var _flicker_left := 0.0
 
 
 func _ready() -> void:
@@ -160,6 +185,27 @@ func _ready() -> void:
 	_card_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_card.modulate.a = 0.0
 	_card_sub.modulate.a = 0.0
+
+	# Instability distortion (Zion): its own canvas layer UNDER the HUD, so it warps the world but never the text
+	var dl := CanvasLayer.new()
+	dl.layer = 5
+	add_child(dl)
+	_distort = ColorRect.new()
+	_distort.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_distort.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ds := Shader.new()
+	ds.code = DISTORT_SHADER
+	var dm := ShaderMaterial.new()
+	dm.shader = ds
+	_distort.material = dm
+	_distort.visible = false
+	dl.add_child(_distort)
+	_inst_warn = _label(_root, 24, Palette.AMBER)
+	_place(_inst_warn, 0.5, 0, -400, 172, 800, 34)
+	_inst_warn.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_inst_warn.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	_inst_warn.add_theme_constant_override("outline_size", 6)
+	InstabilityManager.threshold_changed.connect(_on_instability_level)
 
 	_vignette = ColorRect.new()
 	_vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -438,7 +484,9 @@ func _process(delta: float) -> void:
 	_hp.value = player.health
 	_en.value = player.fracture.energy
 	_inst.value = InstabilityManager.value
-	_inst_label.text = "INSTABILITY" + ("  —  CRITICAL LIMIT ACTIVE" if InstabilityManager.critical_enabled else "")
+	_inst_label.text = "INSTABILITY %d" % int(InstabilityManager.value) + ("  —  CRITICAL LIMIT ACTIVE" if InstabilityManager.critical_enabled \
+		else "  ·  Stabilizers %d/%d [X]" % [InstabilityManager.stabilizers_left, InstabilityManager.STABILIZER_USES])
+	_instability_fx(delta)
 	var has_blaster := player.has_ability("blaster")
 	_heat.visible = has_blaster
 	_heat_label.visible = has_blaster
@@ -488,8 +536,58 @@ func _process(delta: float) -> void:
 		c.append("E  Interact")
 	if player.has_ability("chain"):
 		c.append("G  Chain Reaction (6 m)")
+	c.append("X (hold)  Stabilizer: -30 instability, 3 per district")
 	c.append("M  Sound " + ("off" if Sound.muted else "on"))
 	_controls.text = "\n".join(c)
+
+
+func _on_instability_level(level: int) -> void:
+	var rising := level > _inst_level
+	_inst_level = level
+	if not rising:
+		return
+	match level:
+		30:
+			toast("Instability 30: reality is starting to distort.", 3.0)
+		60:
+			toast("Instability 60: enemies see farther, hit harder and more are coming through. Find a stabilizer [X].", 4.0)
+			flash(Palette.AMBER, 0.3)
+		90:
+			toast("Instability 90: DANGEROUS OVERLAP. Both realities are hurting you!", 4.0)
+			flash(Palette.VIOLET, 0.5)
+
+
+func _instability_fx(delta: float) -> void:
+	## 30+: screen warp + flickers of the other reality, stronger at 60 and 90. Warnings for overlap / critical.
+	var v := InstabilityManager.value
+	var amount := 0.0
+	if v >= InstabilityManager.DISTORT:
+		amount = 0.25 + 0.75 * clampf((v - InstabilityManager.DISTORT) / (InstabilityManager.MAX - InstabilityManager.DISTORT), 0.0, 1.0)
+	_distort_t += delta
+	_distort.visible = amount > 0.0 and not get_tree().paused
+	if _distort.visible:
+		var m := _distort.material as ShaderMaterial
+		m.set_shader_parameter("amount", amount)
+		m.set_shader_parameter("t", _distort_t)
+	# brief glimpses of the other reality (more often the higher it gets)
+	if _flicker_left > 0.0:
+		_flicker_left -= delta
+		if _flicker_left <= 0.0:
+			RealityManager.show_ghost(false)
+	elif amount > 0.0 and not get_tree().paused:
+		_flicker_in -= delta
+		if _flicker_in <= 0.0:
+			_flicker_left = 0.07 if v < InstabilityManager.OVERLAP else 0.16
+			_flicker_in = randf_range(5.0, 9.0) * (1.0 - 0.75 * clampf((v - 30.0) / 60.0, 0.0, 1.0))
+			RealityManager.show_ghost(true)
+	if InstabilityManager.countdown >= 0.0:
+		_inst_warn.text = "CRITICAL INSTABILITY: %d s to lower it below 100!" % ceili(InstabilityManager.countdown)
+		_inst_warn.modulate.a = 0.85 + 0.15 * sin(_distort_t * 8.0)
+	elif InstabilityManager.is_overlap():
+		_inst_warn.text = "OVERLAP: lower instability! (-2 health per second)"
+		_inst_warn.modulate.a = 0.85 + 0.15 * sin(_distort_t * 5.0)
+	else:
+		_inst_warn.text = ""
 
 
 # ---------------------------------------------------------------- api
