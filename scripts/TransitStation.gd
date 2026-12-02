@@ -27,6 +27,7 @@ var tunnel_gate: StaticBody3D
 var concourse_cleared := false
 var storm_cleared := false
 var sanctuary_cleared := false
+var _scene4_signs: Array = []
 
 
 func scene_titles() -> Dictionary:
@@ -73,6 +74,9 @@ func _scene4() -> void:
 	place_player(Palette.bl(43, -7, 0), PI / 2)
 	_build_node1()
 	_build_node2()
+	_build_cross_reality_pair()
+	_build_transform_ramp()
+	_build_tactical_barricade()
 	_build_node3()
 	stabilizer = interactable(Palette.bl(-4, 7.5, 5), "Activate the reality stabilizer", _activate_stabilizer, -1, 1.5, 2.6)
 	stabilizer.enabled = false
@@ -104,7 +108,7 @@ func _enter_station() -> void:
 		["You", "The station looks wrecked on both sides. Unstable supports everywhere."],
 		["Dr. Voss", "(comm) Then use them. Careful, though: every extra reaction in a chain adds instability to the area."],
 	], func():
-		hud.tutorial("Structures and Chain Reactions", "Unstable structures glow when you're close. Press [E] next to one to stress it; four strains bring it down (and a Fracture Burst damages them too).\n\n[G] CHAIN REACTION sends a pulse through every LINKED structure within 6 m, breaking a whole network at once. Each extra link adds instability.\n\nWhat you break in one reality often cracks in the other.")
+		hud.tutorial("Structures and Chain Reactions", "Unstable structures glow amber as you damage them. Press [E] within 3 m to manipulate a structure (collapsing supports, triggering transforms, or wrecking machinery).\n\n[G] CHAIN REACTION pulses every linked structure within 6 m at once (10 s cooldown). Collapsing an unstable support with [E] can also trigger linked neighbors—and cross-reality braces carry damage across Nova and Veyra (+10 instability per extra reaction).")
 		objective("Power the three nodes (0 / 3), then reach the control room.")
 		_point_next_node())
 
@@ -152,11 +156,30 @@ func _build_node1() -> void:
 	hz.sources = conduits
 	add_child(hz)
 	hz.global_position = floor_p
+	# Connected security alcove opened when Node 01's machinery conduits collapse.
+	var booth_pos := floor_p + Vector3(5.5, 0, 0.2)
+	blocker(booth_pos + Vector3(0, 1.25, 1.1), Vector3(2.4, 2.5, 0.25), Palette.CHARCOAL)
+	blocker(booth_pos + Vector3(-1.1, 1.25, 0), Vector3(0.25, 2.5, 2.0), Palette.CHARCOAL)
+	blocker(booth_pos + Vector3(1.1, 1.25, 0), Vector3(0.25, 2.5, 2.0), Palette.CHARCOAL)
+	var conduit_gate := gate(booth_pos + Vector3(0, 1.25, -1.0), Vector3(2.0, 2.5, 0.25), "SECURITY DOOR: break Node 01 conduits")
+	var cache := Pickup.make_energy(25.0)
+	add_child(cache)
+	cache.global_position = booth_pos
 	var cb := func(_s):
 		if not hz.active and not it.get_meta("unlocked", false):
 			it.set_meta("unlocked", true)
 			it.enabled = true
-			toast("The electrified field around node 01 collapsed.")
+			open_gate(conduit_gate)
+			var stunned := 0
+			for e in get_tree().get_nodes_in_group("enemy"):
+				var ai := e as EnemyAI
+				if ai and ai.alive and ai.global_position.distance_to(floor_p) <= 12.0:
+					ai.stun(4.0)
+					stunned += 1
+			var msg := "Node 01 field collapsed and connected security door unlocked."
+			if stunned > 0:
+				msg = "Conduit surge stunned %d nearby defense unit(s) and opened the security door." % stunned
+			toast(msg)
 	for s in conduits:
 		(s as Structure).collapsed.connect(func(x): cb.call(x), CONNECT_DEFERRED)
 
@@ -178,12 +201,73 @@ func _build_node2() -> void:
 	RealityManager.register_layer(sign, NOVA)
 
 
+func _station_sign(pos: Vector3, text: String, color := Palette.CYAN, reality := -1) -> Label3D:
+	var sign := Label3D.new()
+	sign.text = text
+	sign.modulate = color
+	sign.font_size = 38
+	sign.outline_size = 8
+	sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	add_child(sign)
+	sign.global_position = pos
+	RealityManager.register_layer(sign, reality)
+	_scene4_signs.append(sign)
+	return sign
+
+
+func _build_cross_reality_pair() -> void:
+	## Linked Nova <-> Veyra structural pair demonstrating cross-reality and [E] collapse propagation.
+	var p_nova := Palette.bl(-10.5, -6.0, 0) + Vector3(0, 1.1, 0)
+	var p_veyra := Palette.bl(-14.0, -6.0, 0) + Vector3(0, 1.1, 0)
+	var s_nova := structure(p_nova, Vector3(1.1, 2.2, 1.1), Palette.CYAN, Structure.Mode.COLLAPSE, 50.0, NOVA, "Nova resonance brace (linked to Veyra)")
+	var s_veyra := structure(p_veyra, Vector3(1.1, 2.2, 1.1), Palette.AMBER, Structure.Mode.COLLAPSE, 50.0, VEYRA, "Veyra resonance brace (linked to Nova)")
+	s_nova.cross_reality = true
+	s_veyra.cross_reality = true
+	s_nova.chain_on_collapse = true
+	s_veyra.chain_on_collapse = true
+	s_nova.linked = [s_veyra]
+	s_veyra.linked = [s_nova]
+	s_veyra.collapsed.connect(func(_s):
+		if RealityManager.active == NOVA:
+			toast("Cross-reality resonance: collapsing the Nova brace shattered its Veyra counterweight."), CONNECT_DEFERRED)
+	_station_sign((p_nova + p_veyra) * 0.5 + Vector3(0, 1.5, 0), "CROSS-REALITY LINK\n[E] collapse or [G] pulse cascades to linked Veyra brace", Palette.CYAN)
+
+
+func _build_transform_ramp() -> void:
+	## Tilted counterweight that transforms into a walkable horizontal service bridge over the central track.
+	var pivot_base := Palette.bl(-5.0, -1.0, 0)
+	var ramp := structure(pivot_base + Vector3(0, 2.0, 0), Vector3(2.4, 0.35, 5.0), Palette.SILVER, Structure.Mode.TRANSFORM, 50.0, -1, "locked track bridge")
+	ramp.rotation.x = PI * 0.44
+	ramp.transform_to = Transform3D(Basis.IDENTITY, pivot_base + Vector3(0, 0.22, 0))
+	ramp.collapsed.connect(func(_s): toast("Track bridge lowered into position."), CONNECT_DEFERRED)
+	_station_sign(pivot_base + Vector3(0, 2.6, 0), "TRANSFORMABLE BRIDGE\nPress [E] twice (or [G] nearby) to drop ramp", Palette.SILVER)
+
+
+func _build_tactical_barricade() -> void:
+	## Linked cargo barricades affecting ground enemy routing and opening a direct lane when collapsed via [E] or [G].
+	var p1 := Palette.bl(1.5, 0.5, 0) + Vector3(0, 1.0, 0)
+	var p2 := Palette.bl(4.5, 0.5, 0) + Vector3(0, 1.0, 0)
+	var b1 := structure(p1, Vector3(2.6, 2.0, 0.7), Palette.CHARCOAL.lightened(0.15), Structure.Mode.COLLAPSE, 25.0, -1, "linked cargo barricade")
+	var b2 := structure(p2, Vector3(2.6, 2.0, 0.7), Palette.CHARCOAL.lightened(0.15), Structure.Mode.COLLAPSE, 25.0, -1, "linked cargo barricade")
+	b1.chain_on_collapse = true
+	b2.chain_on_collapse = true
+	b1.linked = [b2]
+	b2.linked = [b1]
+	b1.collapsed.connect(func(_s): toast("Barricade breached—direct station lane opened."), CONNECT_DEFERRED)
+	_station_sign((p1 + p2) * 0.5 + Vector3(0, 1.5, 0), "LINKED BARRICADES\nDetours ground hostiles | [E] or [G] collapses both", Palette.AMBER)
+
+
 func _build_node3() -> void:
 	var p := _node_pos(3, Palette.bl(16, 8.6, 0))
 	var floor_p := Vector3(p.x, 0, p.z)
-	_make_node(3, floor_p)
+	var it := _make_node(3, floor_p)
+	it.enabled = false
 	var c := Palette.CHARCOAL
-	structure(floor_p + Vector3(0, 1.25, 1.5), Vector3(3.2, 2.5, 0.3), Palette.VCONCRETE, Structure.Mode.COLLAPSE, 100.0, -1, "collapsed support wall")
+	var wall := structure(floor_p + Vector3(0, 1.25, 1.5), Vector3(3.2, 2.5, 0.3), Palette.VCONCRETE, Structure.Mode.COLLAPSE, 100.0, -1, "collapsed support wall")
+	wall.collapsed.connect(func(_s):
+		it.enabled = true
+		FX.ring(self, floor_p + Vector3(0, 0.2, 0), 2.5, Palette.CYAN, 0.4)
+		toast("Support wall collapsed. Power node 03 is accessible."), CONNECT_DEFERRED)
 	blocker(floor_p + Vector3(-1.6, 1.25, 0.3), Vector3(0.3, 2.5, 2.4), c)
 	blocker(floor_p + Vector3(1.6, 1.25, 0.3), Vector3(0.3, 2.5, 2.4), c)
 
@@ -246,6 +330,10 @@ func _scene5() -> void:
 	player.reality_shift.lock_reason = "The stabilizer has pinned the seam shut. You are stuck in Veyra."
 	if stabilizer:
 		stabilizer.enabled = false
+	for sign in _scene4_signs:
+		if is_instance_valid(sign):
+			sign.queue_free()
+	_scene4_signs.clear()
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	place_player(ground(Palette.bl(-6.5, 6.0, 5.2)), PI)
