@@ -399,6 +399,12 @@ func _scene3() -> void:
 	], _wave1)
 
 
+func spawn_drone(pos: Vector3) -> EnemyAI:
+	var drone := super.spawn_drone(pos)
+	drone.readable_nova_shots = scene_no == 3
+	return drone
+
+
 func _wave1() -> void:
 	objective("Defeat the drone patrol on the promenade.")
 	_saw_both_modes[RealityManager.active] = true

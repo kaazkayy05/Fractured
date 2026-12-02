@@ -29,6 +29,7 @@ var stun_left := 0.0
 var attack_cd := 1.5
 var hover := 1.5
 var drop_energy := 12.0
+var readable_nova_shots := false
 var training := false             # Scene 1 calibration drones: weak, low damage
 var spawn_pos := Vector3.ZERO
 var display_name := "Security Drone"
@@ -43,6 +44,8 @@ var _strafe := 1.0
 var _strafe_t := 0.0
 var _flash := 0.0
 var _slam_cancel := false
+var _shot_windup := 0.0
+var _shot_recovery := 0.0
 var _lunge_t := 0.0               # creature: >0 while leaping
 var _windup := 0.0                # creature / elite telegraph
 var _lunge_dir := Vector3.ZERO
@@ -226,6 +229,10 @@ func _physics_process(delta: float) -> void:
 	if not alive:
 		return
 	_flash = maxf(0.0, _flash - delta)
+	_shot_recovery = maxf(0.0, _shot_recovery - delta)
+	if _feral():
+		_shot_windup = 0.0
+		_shot_recovery = 0.0
 	_update_look()
 	var target := _target()
 	if target == null:
@@ -318,20 +325,36 @@ func _drone_ai(delta: float, target: Node3D, aim: Vector3, dist: float, flat: Ve
 			_melee(target, 6.0 if training else 12.0)
 			attack_cd = 1.3
 			_knock = -flat.normalized() * 5.0
-	else:
-		_strafe_t -= delta
-		if _strafe_t <= 0.0:
-			_strafe_t = randf_range(1.5, 3.0)
-			_strafe = -_strafe
-		var side := flat.normalized().cross(Vector3.UP) * _strafe
-		if dist > 8.5:
-			desired = flat.normalized() * 4.0 * aggression
-		elif dist < 5.0:
-			desired = -flat.normalized() * 3.0
-		desired += side * 2.2
-		if attack_cd <= 0.0 and dist < 16.0:
-			_fire(aim, 4.0 if training else 8.0, 11.0 if training else 13.0)
-			attack_cd = 2.6 if training else 1.9
+		return desired
+
+	if readable_nova_shots:
+		if _shot_windup > 0.0:
+			_shot_windup = maxf(0.0, _shot_windup - delta)
+			if _shot_windup == 0.0:
+				_fire(aim, 8.0, 13.0)
+				attack_cd = 1.9
+				_shot_recovery = 1.25
+			return Vector3.ZERO
+		if _shot_recovery > 0.0:
+			return Vector3.ZERO
+
+	_strafe_t -= delta
+	if _strafe_t <= 0.0:
+		_strafe_t = randf_range(1.5, 3.0)
+		_strafe = -_strafe
+	var side := flat.normalized().cross(Vector3.UP) * _strafe
+	if dist > 8.5:
+		desired = flat.normalized() * 4.0 * aggression
+	elif dist < (2.0 if readable_nova_shots else 5.0):
+		desired = -flat.normalized() * 3.0
+	desired += side * 2.2
+
+	if attack_cd <= 0.0 and dist < 16.0:
+		if readable_nova_shots:
+			_shot_windup = 0.35
+			return Vector3.ZERO
+		_fire(aim, 4.0 if training else 8.0, 11.0 if training else 13.0)
+		attack_cd = 2.6 if training else 1.9
 	return desired
 
 
@@ -444,6 +467,12 @@ func _update_look() -> void:
 			c = Color.WHITE
 		(_eye.material_override as StandardMaterial3D).albedo_color = c
 		(_eye.material_override as StandardMaterial3D).emission = c
+    
+    if readable_nova_shots:
+			var winding_up := _shot_windup > 0.0
+			_eye.scale = Vector3.ONE * (1.5 if winding_up else 1.0)
+			(_eye.material_override as StandardMaterial3D).emission_energy_multiplier = 8.0 if winding_up else 3.0
+      
 	if _shield_mesh:
 		_shield_mesh.visible = shield
 	if _bar:
@@ -498,6 +527,7 @@ func knockback(v: Vector3) -> void:
 func interrupt_attack() -> void:
 	## Fracture Burst interrupts: resets the attack wind-up and cancels a pending slam / lunge.
 	attack_cd = maxf(attack_cd, 1.5)
+	_shot_windup = 0.0
 	_slam_cancel = true
 	_windup = 0.0
 	_burst_left = 0
@@ -505,6 +535,7 @@ func interrupt_attack() -> void:
 
 func stun(t: float) -> void:
 	stun_left = maxf(stun_left, t)
+	_shot_windup = 0.0
 
 
 func take_damage(amount: float, piercing := false, _source: Node = null, p_stun := 0.0) -> void:
@@ -553,6 +584,8 @@ func reset_to_spawn() -> void:
 	state = State.IDLE
 	stun_left = 0.0
 	_windup = 0.0
+  _shot_windup = 0.0
+	_shot_recovery = 0.0
 	_lunge_t = 0.0
 	if _bar:
 		_bar.visible = false
