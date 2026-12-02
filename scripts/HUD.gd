@@ -27,7 +27,11 @@ var _tut_body: Label
 var _tut_queue: Array = []
 var _tut_cb := Callable()
 var _pause_panel: PanelContainer
+var _pause_actions: VBoxContainer
+var _pause_help: VBoxContainer
+var _pause_objective: Label
 var _pause_info: Label
+var _pause_scroll: ScrollContainer
 var _lose_can_respawn := true
 var _vignette: ColorRect
 var _vig_amount := 0.0
@@ -63,6 +67,9 @@ var _dlg_index := 0
 var _dlg_done := Callable()
 var _overlay: PanelContainer
 var _overlay_text: Label
+var _title_menu: CenterContainer
+var _title_actions: VBoxContainer
+var _title_help: VBoxContainer
 var _overlay_mode := ""
 var _credits: Label
 var _credits_t := 0.0
@@ -218,6 +225,28 @@ func _ready() -> void:
 	_overlay_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_overlay.visible = false
 	_root.add_child(_overlay)
+	_title_menu = CenterContainer.new()
+	_title_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_title_menu.hide()
+	_overlay.add_child(_title_menu)
+	var title_card := _menu_card(_title_menu)
+	_title_actions = _menu_page(title_card, 420)
+	_label(_title_actions, 52, Color.WHITE).text = "Fractured"
+	var hook := _label(_title_actions, 18, Color(0.9, 0.93, 0.97))
+	hook.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hook.text = "Two realities. One city. One experiment that broke them apart."
+	_menu_button(_title_actions, "Play", func():
+		hide_overlay()
+		title_dismissed.emit(), true)
+	_menu_button(_title_actions, "How to Play & Credits", func():
+		_show_menu_page(_title_actions, _title_help))
+	_title_help = _menu_page(title_card, 670)
+	_label(_title_help, 30, Color.WHITE).text = "How to Play & Credits"
+	var title_info := _label(_title_help, 18, Color(0.9, 0.93, 0.97))
+	title_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	title_info.text = "Follow the objective and diamond waypoint. Your chapter checklist is on the left, and new abilities are explained as you unlock them.\n\nFight with [LMB], guard with [RMB], and shift realities with [Q] from Chapter 2. Switch between your baton [1] and Rift Blaster [2] once you have the field kit.\n\n[Esc] opens the pause menu. [M] mutes sound. [F9] skips to the next chapter for testing.\n\nCredits\nResearch Facility — Hali\nCity Streets — Kayla\nTransit Station — Megan\nCentral Reactor — Zion"
+	_menu_button(_title_help, "Back", func(): _show_menu_page(_title_help, _title_actions))
+	_title_help.hide()
 	_credits = _label(_root, 24, Color(1, 1, 1))
 	_credits.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_place(_credits, 0.5, 0, -450, 800, 900, 900)
@@ -245,32 +274,79 @@ func _ready() -> void:
 	# pause menu
 	_pause_panel = PanelContainer.new()
 	_pause_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_pause_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.02, 0.03, 0.05, 0.88), Color(0, 0, 0, 0)))
+	_pause_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.02, 0.03, 0.05, 0.55), Color.TRANSPARENT))
 	var pc := CenterContainer.new()
 	_pause_panel.add_child(pc)
-	var ph := HBoxContainer.new()
-	ph.add_theme_constant_override("separation", 48)
-	pc.add_child(ph)
-	var pv := VBoxContainer.new()
-	pv.add_theme_constant_override("separation", 12)
-	ph.add_child(pv)
-	var pt := _label(pv, 40, Color(1, 1, 1))
-	pt.text = "PAUSED"
-	for b in [["Resume", func(): toggle_pause()],
-			["Respawn at checkpoint", func(): toggle_pause(); retry_requested.emit("checkpoint")],
-			["Restart chapter", func(): toggle_pause(); retry_requested.emit("chapter")],
-			["Quit to title", func(): toggle_pause(); quit_to_title.emit()]]:
-		var btn := Button.new()
-		btn.text = b[0]
-		btn.custom_minimum_size = Vector2(280, 44)
-		btn.add_theme_font_size_override("font_size", 20)
-		btn.pressed.connect(b[1])
-		pv.add_child(btn)
-	_pause_info = _label(ph, 16, Color(0.88, 0.92, 0.97))
-	_pause_info.custom_minimum_size = Vector2(560, 0)
+	var pause_card := _menu_card(pc)
+	_pause_actions = _menu_page(pause_card, 380)
+	_label(_pause_actions, 36, Color.WHITE).text = "Paused"
+	_pause_objective = _label(_pause_actions, 17, Color(0.9, 0.93, 0.97))
+	_pause_objective.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_menu_button(_pause_actions, "Resume", toggle_pause, true)
+	_menu_button(_pause_actions, "Respawn at checkpoint", func():
+		toggle_pause()
+		retry_requested.emit("checkpoint"))
+	_menu_button(_pause_actions, "Restart chapter", func():
+		toggle_pause()
+		retry_requested.emit("chapter"))
+	_menu_button(_pause_actions, "Controls & Tips", func():
+		_pause_scroll.scroll_vertical = 0
+		_show_menu_page(_pause_actions, _pause_help))
+	_menu_button(_pause_actions, "Quit to title", func():
+		toggle_pause()
+		quit_to_title.emit())
+	_pause_help = _menu_page(pause_card, 680)
+	_label(_pause_help, 30, Color.WHITE).text = "Controls & Tips"
+	_pause_scroll = ScrollContainer.new()
+	_pause_scroll.custom_minimum_size.y = 360
+	_pause_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_pause_help.add_child(_pause_scroll)
+	_pause_info = _label(_pause_scroll, 17, Color(0.9, 0.93, 0.97))
+	_pause_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_pause_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_menu_button(_pause_help, "Back", func(): _show_menu_page(_pause_help, _pause_actions))
+	_pause_help.hide()
 	_pause_panel.visible = false
 	_root.add_child(_pause_panel)
+
+
+func _menu_card(parent: CenterContainer) -> PanelContainer:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.07, 0.1, 0.96), Palette.CYAN))
+	parent.add_child(card)
+	return card
+
+
+func _menu_page(card: PanelContainer, width: float) -> VBoxContainer:
+	var page := VBoxContainer.new()
+	page.custom_minimum_size.x = width
+	page.add_theme_constant_override("separation", 10)
+	card.add_child(page)
+	return page
+
+
+func _menu_button(page: VBoxContainer, caption: String, action: Callable, primary := false) -> void:
+	var button := Button.new()
+	button.text = caption
+	button.custom_minimum_size.y = 52 if primary else 42
+	button.add_theme_font_size_override("font_size", 23 if primary else 18)
+	var fill := Color("#005466") if primary else Color("#15232F")
+	var border := Palette.CYAN if primary else Color("#425766")
+	button.add_theme_stylebox_override("normal", _panel_style(fill, border))
+	button.add_theme_stylebox_override("hover", _panel_style(fill.lightened(0.15), border))
+	button.add_theme_stylebox_override("pressed", _panel_style(fill.darkened(0.15), border))
+	button.add_theme_stylebox_override("focus", _panel_style(Color.TRANSPARENT, Color.WHITE))
+	button.pressed.connect(action)
+	page.add_child(button)
+
+
+func _show_menu_page(previous: VBoxContainer, page: VBoxContainer) -> void:
+	previous.hide()
+	page.show()
+	for child in page.get_children():
+		if child is Button:
+			child.grab_focus()
+			break
 
 
 func _bar(parent: Control, title: String, c: Color, lab: Label = null) -> ProgressBar:
@@ -554,10 +630,13 @@ func toggle_pause() -> void:
 		get_tree().paused = false
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	else:
+		_pause_objective.text = objective_text
+		_pause_objective.visible = not objective_text.is_empty()
 		_pause_info.text = "CURRENT OBJECTIVE\n%s\n\n%s\n\nCONTROLS\n%s\n\nTIPS\n· Drones are armoured in Nova; creatures are armoured in Veyra. Grey damage numbers = armoured. Shift [Q] to make them weak (gold numbers).\n· Guard [RMB] just before a hit lands for a Perfect Counter; your next strike deals 2.5x damage.\n· The blaster [2] hits at range but overheats if you hold the trigger too long; the baton [1] charges Fracture Energy faster.\n· Health regenerates after a few seconds out of combat. Cyan cubes heal; violet crystals give Fracture Energy.\n· Follow the diamond waypoint marker to your objective." % [objective_text, steps_text, _controls.text]
 		_pause_panel.visible = true
 		get_tree().paused = true
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_show_menu_page(_pause_help, _pause_actions)
 
 
 func set_scene_title(text: String) -> void:
@@ -653,14 +732,10 @@ func _advance() -> void:
 func show_title() -> void:
 	_overlay_mode = "title"
 	_overlay.visible = true
-	_overlay_text.text = "F R A C T U R E D\n\nTwo realities. One city. One experiment that broke them apart.\n\n" \
-		+ "HOW TO PLAY\nFollow the objective at the top of the screen and the diamond waypoint marker.\n" \
-		+ "Your chapter checklist is on the left. New abilities are explained as you unlock them.\n" \
-		+ "Fight with [LMB], guard with [RMB], and shift between the two realities with [Q] (from chapter 2).\n" \
-		+ "Switch between your baton [1] and Rift Blaster [2] once you have your field kit.\n" \
-		+ "Esc opens the pause menu (controls, tips, respawn). [M] mutes the sound.\n\n" \
-		+ "[Enter] or [Click] to begin\n\n\nCredits (gameplay owners): Research Facility (Hali) · City Streets (Kayla) · Transit Station (Megan) · Central Reactor (Zion)\n" \
-		+ "F9 skips to the next scene (testing)"
+	_overlay_text.hide()
+	_title_menu.show()
+	_show_menu_page(_title_help, _title_actions)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = true
 
 
@@ -696,6 +771,8 @@ func show_credits() -> void:
 
 func hide_overlay() -> void:
 	_overlay.visible = false
+	_title_menu.hide()
+	_overlay_text.show()
 	_credits.visible = false
 	_overlay_mode = ""
 	get_tree().paused = false
@@ -707,10 +784,9 @@ func _input(event: InputEvent) -> void:
 		toast("Sound off. [M] to turn it back on." if Sound.toggle_mute() else "Sound on.", 1.5)
 		return
 	if _overlay_mode == "title":
-		if event.is_action_pressed("advance") or (event is InputEventMouseButton and event.pressed):
+		if _title_help.visible and event.is_action_pressed("pause"):
 			get_viewport().set_input_as_handled()
-			hide_overlay()
-			title_dismissed.emit()
+			_show_menu_page(_title_help, _title_actions)
 		return
 	if _overlay_mode == "lose":
 		if event.is_action_pressed("retry") or event.is_action_pressed("advance"):
@@ -726,6 +802,10 @@ func _input(event: InputEvent) -> void:
 		if event.is_action_pressed("pause"):
 			get_viewport().set_input_as_handled()
 			toggle_pause()
+		elif _pause_help.visible and event is InputEventKey and event.pressed:
+			if event.keycode == KEY_PAGEUP or event.keycode == KEY_PAGEDOWN:
+				get_viewport().set_input_as_handled()
+				_pause_scroll.scroll_vertical += -240 if event.keycode == KEY_PAGEUP else 240
 		return
 	if _tut_panel.visible:
 		var go := event.is_action_pressed("interact") or event.is_action_pressed("jump") or event.is_action_pressed("advance")

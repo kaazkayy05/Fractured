@@ -278,10 +278,22 @@ func _box(st: SurfaceTool, c: Vector3, size: Vector3) -> void:
 				st.add_vertex(p[t])
 
 
+var _waiting_for_plaza_step := false
+var _plaza_walk_offset := Vector2.ZERO
+
+
 func _physics_process(delta: float) -> void:
 	super(delta)
 	if player == null or player.dead or (scene_no != 3 and scene_no != 8):
 		return
+	if _waiting_for_plaza_step and player.control_enabled and player.is_on_floor() and not player.reality_shift.in_progress:
+		var walk_input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+		if not walk_input.is_zero_approx():
+			var movement := player.get_position_delta()
+			_plaza_walk_offset += Vector2(movement.x, movement.z)
+			if _plaza_walk_offset.length() >= 0.75:
+				_waiting_for_plaza_step = false
+				_show_plaza_tutorials()
 	var p := player.global_position
 	var nova_on := RealityManager.active == NOVA and scene_no == 3
 	var grid: Dictionary = heights if nova_on else heights_v
@@ -428,10 +440,28 @@ func _wave2() -> void:
 	step_done(1)
 	checkpoint(ground(FRACTURE + Vector3(0, 0.5, 12)), PI)
 	waypoint(null)
-	var walkway_line := "Stay in Nova. The raised walkway west to the station is here." if RealityManager.is_nova() else "Press [Q] to switch back to Nova. The raised walkway west to the station is only there in Nova."
-	say([["Dr. Voss", walkway_line]], func():
-		hud.tutorial("Echo Projection [C]", "Press [C] to create an echo that retraces what you did over the last 8 seconds. You need 8 seconds of recorded history before you can use it. Nearby enemies will chase the echo, giving you room to move.")
-		hud.tutorial("Rift Recall [V]", "Press [V] to return to your echo's current position. Your echo must be in the same reality as you. If you have no active echo, you return to where you were 4 seconds ago. Recall costs 25 Fracture Energy.", _start_plaza_wave))
+	if RealityManager.is_nova():
+		say([["Dr. Voss", "Stay in Nova. The raised walkway west to the station is here."]], _wait_for_plaza_step)
+	else:
+		say([["Dr. Voss", "Press [Q] to switch back to Nova. The raised walkway west to the station is only there in Nova."]], func():
+			RealityManager.shifted.connect(_on_plaza_shifted))
+
+
+func _on_plaza_shifted(reality: int) -> void:
+	if reality != NOVA:
+		return
+	RealityManager.shifted.disconnect(_on_plaza_shifted)
+	say([["Dr. Voss", "Good. You’re in Nova now. The raised walkway west to the station is here."]], _wait_for_plaza_step)
+
+
+func _wait_for_plaza_step() -> void:
+	_plaza_walk_offset = Vector2.ZERO
+	_waiting_for_plaza_step = true
+
+
+func _show_plaza_tutorials() -> void:
+	hud.tutorial("Echo Projection [C]", "Press [C] to create an echo that retraces what you did over the last 8 seconds. You need 8 seconds of recorded history before you can use it. Nearby enemies will chase the echo, giving you room to move.")
+	hud.tutorial("Rift Recall [V]", "Press [V] to return to your echo's current position. Your echo must be in the same reality as you. If you have no active echo, you return to where you were 4 seconds ago. Recall costs 25 Fracture Energy.", _start_plaza_wave)
 
 
 func _start_plaza_wave() -> void:
