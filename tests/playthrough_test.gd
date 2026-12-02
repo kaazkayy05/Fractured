@@ -1,8 +1,11 @@
 extends Node
-## Automated smoke test: drives the whole story (Scenes 1-8) through its objectives and checks that the player
-## stands on real floor at every spawn / objective point. Run:
-##   Godot --headless --path . res://tests/Playthrough.tscn
+## Automated smoke test: drives the whole story (Chapters 1-8) through its objectives and encounters, and checks
+## that the player stands on real floor at every spawn / objective point and that ground enemies land on floor.
+## Run:  Godot --headless --path . res://tests/Playthrough.tscn
 ## Prints "TEST PASS" / "TEST FAIL" lines; exits with code 1 on any failure.
+
+const NOVA := RealityManager.Reality.NOVA
+const VEYRA := RealityManager.Reality.VEYRA
 
 var main: Node
 var hud: HUD
@@ -12,7 +15,7 @@ var fails := 0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	get_tree().create_timer(900.0, true, false, true).timeout.connect(func():
+	get_tree().create_timer(1500.0, true, false, true).timeout.connect(func():
 		print("TEST FAIL  watchdog timeout")
 		get_tree().quit(2))
 	main = (load("res://scenes/Main.tscn") as PackedScene).instantiate()
@@ -47,8 +50,11 @@ func wait_loaded(scene: int, timeout := 900) -> bool:
 
 
 func flush() -> void:
-	for i in 200:
-		if hud.in_dialogue():
+	## click through dialogue and tutorial cards
+	for i in 240:
+		if hud.in_tutorial():
+			hud._close_tutorial()
+		elif hud.in_dialogue():
 			hud._advance()
 		await get_tree().process_frame
 
@@ -77,6 +83,11 @@ func goto(pos: Vector3, label: String) -> void:
 	await settle(label)
 
 
+func reality(r: int) -> void:
+	RealityManager.set_reality(r)
+	await frames(3)
+
+
 func interactables(filter := "") -> Array:
 	var out := []
 	for n in get_tree().get_nodes_in_group("interactable"):
@@ -103,11 +114,31 @@ func use_at(it: Interactable, label: String) -> void:
 	await flush()
 
 
+func enemy_count() -> int:
+	return get_tree().get_nodes_in_group("enemy").size()
+
+
+func check_ground_enemies(label: String) -> void:
+	## creatures must land on a floor (not fall through the level)
+	await frames(60)
+	var n := 0
+	var bad := 0
+	for e in get_tree().get_nodes_in_group("enemy"):
+		var en := e as EnemyAI
+		if en.kind == EnemyAI.Kind.CREATURE or en.kind == EnemyAI.Kind.GUARDIAN:
+			n += 1
+			if en.global_position.y < en.spawn_pos.y - 3.0:     # fell through (lunges hop, so no is_on_floor check)
+				bad += 1
+				print("   off-floor enemy at ", en.global_position.snapped(Vector3.ONE * 0.1), " spawn ", en.spawn_pos.snapped(Vector3.ONE * 0.1))
+	if n > 0:
+		ok(bad == 0, "%s: %d ground enemies on floor" % [label, n - bad])
+
+
 func kill_all() -> void:
 	for e in get_tree().get_nodes_in_group("enemy"):
 		var en := e as EnemyAI
-		if en.kind == EnemyAI.Kind.DRONE:
-			en.take_damage(9999, true)
+		if en.kind != EnemyAI.Kind.GUARDIAN:
+			en.take_damage(99999, true)
 	await frames(10)
 	await flush()
 
@@ -123,9 +154,30 @@ func _run() -> void:
 	await flush()
 	await settle("S1 spawn")
 	await shot("S1 spawn")
+	ok(hud.steps_text.contains("Talk to Dr. Voss"), "S1 checklist shown")
+	ok(hud._wp_pos != null, "S1 waypoint set")
+	ok(not player.has_ability("combat"), "S1 combat locked before the field kit")
 	var voss := interactables("Dr. Voss")
 	ok(voss.size() == 1, "S1 Dr. Voss present")
 	await use_at(voss[0], "S1 Voss")
+	await goto(Palette.bl(0, -15, 0), "S1 south corridor")
+	await use_at(interactables("field kit")[0], "S1 field kit (armory)")
+	ok(player.has_ability("combat") and player.has_ability("guard"), "S1 combat + guard unlocked by the field kit")
+	player.teleport(Palette.bl(0, -24, 0) + Vector3(0, 0.3, 0))
+	await frames(10)
+	await flush()        # the drill's dialogue pauses the game
+	await settle("S1 calibration hall entry")
+	ok(enemy_count() == 3, "S1 calibration drill spawned 3 training drones (%d)" % enemy_count())
+	await shot("S1 drill")
+	var d := get_tree().get_nodes_in_group("enemy")[0] as EnemyAI
+	var hp0 := d.hp
+	d.global_position = player.global_position + player.aim_forward() * 1.5 + Vector3(0, 1.2, 0)
+	player.combat.attack()
+	ok(d.hp < hp0, "S1 melee hit damaged a training drone (%.0f -> %.0f)" % [hp0, d.hp])
+	await goto(Palette.bl(0, -40, 0), "S1 calibration hall south")
+	await goto(Palette.bl(-12, -26, 0), "S1 calibration hall NW")
+	await kill_all()
+	ok(loc().drill_done, "S1 drill complete")
 	var consoles := interactables("console")
 	ok(consoles.size() == 3, "S1 three consoles")
 	for c in consoles:
@@ -146,12 +198,12 @@ func _run() -> void:
 	player.reality_shift.try_shift()
 	await frames(10)
 	await flush()
-	ok(RealityManager.active == RealityManager.Reality.VEYRA, "S2 shifted to Veyra")
+	ok(RealityManager.active == VEYRA, "S2 shifted to Veyra")
 	ok(InstabilityManager.value >= 4.9, "S2 shift added instability (%.1f)" % InstabilityManager.value)
 	var shards := 0
 	for n in get_tree().root.find_children("*", "Pickup", true, false):
 		var pk := n as Pickup
-		if pk.reality == RealityManager.Reality.VEYRA and shards < 3:
+		if pk.reality == VEYRA and shards < 3:
 			var e0 := player.fracture.energy
 			await goto(pk.global_position, "S2 shard %d" % shards)
 			await frames(5)
@@ -164,39 +216,77 @@ func _run() -> void:
 	await frames(10)
 	await flush()
 	ok(rf.barrier.broken, "S2 crystal barrier shattered")
-	player.teleport(Palette.bl(0, -7.6, 0) + Vector3(0, 0.3, 0))
+	await goto(Palette.bl(0, -14, 0), "S2 corridor (Veyra)")
+	await goto(Palette.bl(7, -15, 0), "S2 armory (Veyra)")
+	await goto(Palette.bl(0, -21, 0), "S2 hall door (Veyra)")
+	await frames(10)
+	await flush()
+	ok(enemy_count() == 5, "S2 hall encounter spawned 5 enemies (%d)" % enemy_count())
+	await check_ground_enemies("S2 hall")
+	await shot("S2 hall fight")
+	await goto(Palette.bl(10, -30, 0), "S2 hall east (Veyra)")
+	player.reality_shift.cooldown_left = 0
+	await reality(NOVA)
+	await goto(Palette.bl(-10, -30, 0), "S2 hall west (Nova)")
+	await kill_all()
+	ok(rf.hall_cleared, "S2 hall cleared, lockdown lifted")
+	await goto(Palette.bl(0, -48, 0), "S2 loading dock")
+	player.teleport(Palette.bl(0, -51, 0) + Vector3(0, 0.3, 0))
 	await frames(20)
 	await flush()
 	# ---- Scene 3
 	ok(await wait_loaded(3), "Scene 3 (City Streets) loaded")
 	await flush()
-	await settle("S3 spawn")
+	await settle("S3 spawn (promenade, Veyra)")
 	await shot("S3 spawn")
-	ok(get_tree().get_nodes_in_group("enemy").size() == 3, "S3 wave 1 spawned (3 drones)")
-	# real combat check: one drone, melee from close range
-	var d := get_tree().get_nodes_in_group("enemy")[0] as EnemyAI
-	var hp0 := d.hp
-	d.global_position = player.global_position + player.aim_forward() * 1.5 + Vector3(0, 1.2, 0)
-	player.combat.attack()
-	ok(d.hp < hp0, "S3 melee hit damaged a drone (%.0f -> %.0f)" % [hp0, d.hp])
+	ok(RealityManager.active == VEYRA, "S3 starts in Veyra")
+	ok(enemy_count() == 3, "S3 promenade patrol spawned (3 drones)")
 	await kill_all()
 	await frames(5)
 	await flush()
-	player.teleport(CityStreetsPos.wave2())
+	ok(player.has_ability("echo"), "S3 echo unlocked")
+	var cs := CityStreetsPos
+	player.teleport(cs.FRACTURE + Vector3(0, 0.8, 14))
 	await frames(10)
 	await flush()
-	ok(get_tree().get_nodes_in_group("enemy").size() == 4, "S3 wave 2 spawned (4 drones)")
+	ok(enemy_count() == 4, "S3 fracture wave spawned 4 (%d)" % enemy_count())
+	await check_ground_enemies("S3 fracture")
+	await shot("S3 fracture fight")
 	await kill_all()
+	player.teleport(cs.AVENUE + Vector3(8, 0.8, 0))
+	await frames(10)
 	await flush()
-	player.teleport(Vector3(-135.5, 6.3, 251.42))
+	ok(enemy_count() == 4, "S3 avenue wave spawned 4 incl. elite (%d)" % enemy_count())
+	var has_elite := false
+	for e in get_tree().get_nodes_in_group("enemy"):
+		has_elite = has_elite or (e as EnemyAI).kind == EnemyAI.Kind.ELITE
+	ok(has_elite, "S3 elite present")
+	await check_ground_enemies("S3 avenue")
+	await kill_all()
+	player.teleport(cs.STATION_EAST + Vector3(10, 0.8, 0))
+	await frames(10)
+	await flush()
+	ok(enemy_count() == 5, "S3 station blockade spawned 5 (%d)" % enemy_count())
+	await check_ground_enemies("S3 station")
+	await kill_all()
+	ok(loc().encounters_done == 4, "S3 all four encounters cleared")
+	player.teleport(cs.STATION_EAST + Vector3(0, 0.3, 0))
 	await frames(10)
 	await flush()
 	# ---- Scene 4
 	ok(await wait_loaded(4), "Scene 4 (Transit Station) loaded")
 	await flush()
-	await settle("S4 spawn")
+	await settle("S4 spawn (concourse)")
 	await shot("S4 spawn")
-	RealityManager.set_reality(RealityManager.Reality.NOVA)
+	ok(enemy_count() == 5, "S4 concourse wave (5)")
+	await check_ground_enemies("S4 concourse")
+	await goto(Palette.bl(30, -10, 0), "S4 concourse middle")
+	await kill_all()
+	ok(loc().concourse_cleared, "S4 concourse cleared")
+	await goto(Palette.bl(16, -7, 0), "S4 station entrance")
+	await frames(10)
+	await flush()
+	await reality(NOVA)
 	var conduits := []
 	for n in get_tree().get_nodes_in_group("structure"):
 		if (n as Structure).mode == Structure.Mode.MACHINERY:
@@ -211,6 +301,10 @@ func _run() -> void:
 		all_broken = all_broken and (c as Structure).broken
 	ok(all_broken, "S4 chain reaction broke all linked conduits")
 	await use_at(n1, "S4 node 01")
+	await frames(10)
+	await flush()
+	ok(enemy_count() == 3, "S4 reinforcements after node 01 (%d)" % enemy_count())
+	await kill_all()
 	var n3 := interactables("Power node 03")[0] as Interactable
 	var wall: Structure = null
 	for n in get_tree().get_nodes_in_group("structure"):
@@ -222,9 +316,10 @@ func _run() -> void:
 	await frames(40)
 	ok(wall.broken, "S4 support wall collapsed after 4 manipulations")
 	await use_at(n3, "S4 node 03")
+	await check_ground_enemies("S4 node 03 wave")
+	await kill_all()
 	player.reality_shift.cooldown_left = 0
-	RealityManager.set_reality(RealityManager.Reality.VEYRA)
-	await frames(3)
+	await reality(VEYRA)
 	var n2 := interactables("Power node 02")[0] as Interactable
 	await use_at(n2, "S4 node 02 (Veyra)")
 	var stab := interactables("stabilizer")[0] as Interactable
@@ -234,14 +329,31 @@ func _run() -> void:
 	await flush()
 	# ---- Scene 5
 	ok(loc().scene_no == 5, "Scene 5 reached")
+	await frames(10)
+	await flush()
 	await settle("S5 spawn")
 	await shot("S5 spawn")
-	var mira := interactables("Mira")[0] as Interactable
-	await use_at(mira, "S5 Mira (1)")
+	ok(enemy_count() == 3, "S5 quiet-storm creatures (3)")
+	await check_ground_enemies("S5 storm")
+	await kill_all()
+	ok(loc().storm_cleared, "S5 storm survived")
 	for c in interactables("Inspect"):
 		await use_at(c, "S5 " + c.prompt)
+	await goto(Palette.bl(-26, 7, 0), "S5 west tunnel")
+	var ts := loc()
+	await goto(ts.s3(0, -9.5, 0), "S5 sanctuary entrance")
+	await frames(10)
+	await flush()
+	await shot("S5 sanctuary")
+	await goto(ts.s3(0, 0, 0), "S5 sanctuary centre")
+	var mira := interactables("Mira")[0] as Interactable
+	await use_at(mira, "S5 Mira (1)")
+	ok(enemy_count() == 5, "S5 sanctuary defence wave (%d)" % enemy_count())
+	await check_ground_enemies("S5 defence")
+	await kill_all()
+	ok(ts.sanctuary_cleared, "S5 sanctuary defended")
 	await use_at(mira, "S5 Mira (2)")
-	player.teleport(Palette.bl(-17.0, 7, 0) + Vector3(0, 0.3, 0))
+	player.teleport(ts.s3(-14.2, -1, 0) + Vector3(0, 0.3, 0))
 	await frames(10)
 	await flush()
 	# ---- Scene 6
@@ -250,36 +362,49 @@ func _run() -> void:
 	await settle("S6 R1 spawn")
 	await shot("S6 R1 spawn")
 	ok(InstabilityManager.rise_per_sec > 0.0, "S6 instability rising")
+	ok(enemy_count() == 5, "S6 R1 wave incl. elite (%d)" % enemy_count())
 	await kill_all()
-	await goto(Palette.bl(12, -3, 0), "S6 R1 east door")
-	await frames(60)
+	await goto(Palette.bl(10, -3, 0), "S6 R1 east door")
+	await goto(Palette.bl(15, -3, 0), "S6 link A entry")
+	await frames(10)
 	await flush()
-	await settle("S6 R2 spawn")
-	await shot("S6 R2 spawn")
+	ok(enemy_count() == 4, "S6 link A ambush (%d)" % enemy_count())
+	await check_ground_enemies("S6 link A")
+	await goto(Palette.bl(20, -3, 0), "S6 link A middle")
+	await kill_all()
+	await goto(Palette.bl(27, -3, 0), "S6 link A -> R2 seam")
+	var R2 := Vector3(48, 0, 3)
+	await goto(R2 + Palette.bl(-18.5, 0, 0), "S6 R2 west ledge")
+	await shot("S6 R2")
 	await kill_all()
 	var logi := interactables("log")[0] as Interactable
 	await use_at(logi, "S6 Voss log")
-	await goto(Vector3(100, 0, 0) + Palette.bl(19.4, 0, 0), "S6 R2 exit")
+	await goto(R2 + Palette.bl(19.4, 0, 0), "S6 R2 east ledge")
+	await goto(Palette.bl(70, -3, 0), "S6 link B start")
+	await goto(Palette.bl(80, -3, 0), "S6 link B end")
 	await frames(90)
 	await flush()
 	# ---- Scene 7
 	ok(loc().scene_no == 7, "Scene 7 reached")
 	await settle("S7 spawn")
 	await shot("S7 spawn")
-	await goto(Vector3(200, 0, 0) + Palette.bl(-8.5, 0, 0), "S7 approach Voss")
+	var R3 := Vector3(97.86, 0, 3)
+	await goto(R3 + Palette.bl(-8.5, 0, 0), "S7 approach Voss")
 	await frames(10)
 	await flush()
 	var g: EnemyAI = loc().guardian
 	await shot("S7 guardian")
 	ok(g != null and g.shield, "S7 guardian spawned with shield")
+	await check_ground_enemies("S7 guardian")
 	ok(InstabilityManager.critical_enabled, "S7 critical instability limit active")
+	ok(hud._boss_box.visible, "S7 boss bar visible")
 	var nodes := interactables("convergence")
 	ok(nodes.size() == 3, "S7 three convergence nodes")
 	for i in 3:
 		await use_at(nodes[i], "S7 " + nodes[i].prompt)
 		if i == 0:
 			ok(not g.shield, "S7 node breaks guardian shield")
-			g.take_damage(400, true)
+			g.take_damage(1000, true)
 			await frames(5)
 			ok(not g.alive, "S7 guardian defeated")
 		await kill_all()
@@ -303,5 +428,6 @@ func _run() -> void:
 
 
 class CityStreetsPos:
-	static func wave2() -> Vector3:
-		return Vector3(-104 - 14, 4.8, 251.42)
+	const FRACTURE := Vector3(-104, 4.5, 251.42)
+	const AVENUE := Vector3(-120, 5.5, 251.42)
+	const STATION_EAST := Vector3(-135.5, 6, 251.42)

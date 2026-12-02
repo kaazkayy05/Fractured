@@ -1,27 +1,41 @@
 extends Location
-## TransitStation.tscn — Location 3 (Megan). Rooms: N2 Transit Station (Nova) / V2 Flooded Station (Veyra).
-## Scene 4 "The Forgotten Station": manipulate structures, power 3 nodes, reach the control room, run the
-##   stabilizer (protects Nova, damages Veyra).
+## TransitStation.tscn — Location 3 (Megan). Rooms: N2 Transit Station (Nova) / V2 Flooded Station (Veyra)
+## + W2 concourse (east), W3 west tunnel, and N3 / V3 Residential Atrium / Survivor Sanctuary (rotated, west).
+## Scene 4 "The Forgotten Station": clear the concourse, manipulate structures, power 3 nodes (reinforcements
+##   arrive as you go), run the stabilizer (protects Nova, damages Veyra).
 ##   Node 01: an electrified field powered by three linked unstable conduits -> Chain Reaction [G] (or E each).
 ##   Node 02: sealed behind a Nova security shutter -> reach it from Veyra.
 ##   Node 03: caged behind an unstable wall -> Structural Manipulation [E] x4.
-## Scene 5 "Someone on the Other Side": locked in Veyra, investigate the damage, meet Mira -> reactor.
+## Scene 5 "Someone on the Other Side": locked in Veyra, survive the quiet storm, investigate the damage, follow
+##   the west tunnel to the Survivor Sanctuary, meet Mira, defend the sanctuary -> reactor.
 
 const NOVA := RealityManager.Reality.NOVA
 const VEYRA := RealityManager.Reality.VEYRA
+const SANCTUARY_OFFSET := Vector3(-45, 0, -7)          # bl(-45, 7): N3/V3 rotated +90 deg
 
 var nova_room: Node3D
 var veyra_room: Node3D
 var nodes_on := 0
 var node_lights: Array = []
+var node_its: Array = []
 var stabilizer: Interactable
 var clues := 0
 var mira: Interactable
 var _mira_stage := 0
+var concourse_gate: StaticBody3D
+var tunnel_gate: StaticBody3D
+var concourse_cleared := false
+var storm_cleared := false
+var sanctuary_cleared := false
 
 
 func scene_titles() -> Dictionary:
 	return {4: "The Forgotten Station", 5: "Someone on the Other Side"}
+
+
+static func s3(x: float, y: float, z: float) -> Vector3:
+	## a Blender-frame point inside the rotated N3 / V3 sanctuary -> Godot world
+	return SANCTUARY_OFFSET + Palette.bl(x, y, z).rotated(Vector3.UP, PI / 2)
 
 
 func start(n: int) -> void:
@@ -29,8 +43,19 @@ func start(n: int) -> void:
 	environment(Color(0.05, 0.07, 0.09), Color(0.78, 0.84, 0.92), 0.85, 0.7)
 	nova_room = load_room("N2_TransitStation", Vector3.ZERO, NOVA)
 	veyra_room = load_room("V2_FloodedTransitStation", Vector3.ZERO, VEYRA)
+	load_wing("W2")
+	load_wing("W3")
+	load_room("N3_ResidentialAtrium", SANCTUARY_OFFSET, NOVA, PI / 2)
+	load_room("V3_SurvivorSanctuary", SANCTUARY_OFFSET, VEYRA, PI / 2)
 	for p in [Vector3(12, 6, 0), Vector3(-4, 8, 0), Vector3(-14, 8, -4), Vector3(4, 6, 6), Vector3(14, 6, -7)]:
 		omni(p, Color(0.9, 0.95, 1.0), 1.3, 16.0)
+	for p in [Palette.bl(24, -7, 6), Palette.bl(34, -14, 6), Palette.bl(34, 2, 6), Palette.bl(42, -7, 6), Palette.bl(-26, 7, 3.5)]:
+		omni(p, Color(0.9, 0.95, 1.0), 1.5, 18.0)
+	for p in [s3(0, -6, 5), s3(0, 4, 6), s3(-8, 2, 4), s3(8, 2, 4)]:
+		omni(p, Palette.LANTERN, 1.4, 16.0)
+	# the sanctuary's side entrance opens onto nothing: a wall of rubble just outside it
+	blocker(s3(-16.2, -1, 1.6), Vector3(0.6, 3.2, 3.6).rotated(Vector3.UP, PI / 2).abs(), Palette.VCONCRETE)
+	await get_tree().physics_frame
 	await get_tree().physics_frame
 	if n <= 4:
 		_scene4()
@@ -42,21 +67,54 @@ func start(n: int) -> void:
 
 func _scene4() -> void:
 	set_scene(4, "Listen to Dr. Voss.")
+	steps(["Clear the concourse", "Enter the station", "Power node 01 (electrified field)", "Power node 02 (security shutter)",
+		"Power node 03 (collapsed wall)", "Activate the stabilizer (upstairs control room)"])
 	RealityManager.set_reality(NOVA)
-	place_player(Palette.bl(18, -6.0, 0), PI / 2)
+	place_player(Palette.bl(43, -7, 0), PI / 2)
 	_build_node1()
 	_build_node2()
 	_build_node3()
 	stabilizer = interactable(Palette.bl(-4, 7.5, 5), "Activate the reality stabilizer", _activate_stabilizer, -1, 1.5, 2.6)
 	stabilizer.enabled = false
 	beacon(Palette.bl(-4, 7.5, 5) + Vector3(1.2, 0, 0), Palette.AMBER, 1.6)
+	concourse_gate = gate(Palette.bl(18.45, -7, 2.0), Vector3(0.4, 4.0, 5.2))
 	say([
 		["Dr. Voss", "(comm) The transit station. Before the accident this was the anchor point for the city's reality stabilizer."],
-		["Dr. Voss", "The stabilizer clamps the seam shut around Nova. Power its three nodes, then start it from the control room upstairs."],
+		["Dr. Voss", "(comm) The concourse has gone into lockdown. Whatever tripped it is still in there with you."],
+	], func():
+		objective("Clear the concourse. The station doors are locked down until it's safe.")
+		spawn_wave([Palette.bl(30, -16, 3), Palette.bl(30, 2, 3), Palette.bl(24, -7, 3),
+			["creature", Palette.bl(34, -10, 0)], ["creature", Palette.bl(34, -3, 0)]], _concourse_cleared, true))
+
+
+func _concourse_cleared() -> void:
+	concourse_cleared = true
+	step_done(0)
+	open_gate(concourse_gate)
+	checkpoint(Palette.bl(21, -7, 0), PI / 2)
+	objective("Enter the station.", Palette.bl(16, -7, 0), "Station")
+	trigger(Palette.bl(16, -7, 0), 3.0, _enter_station)
+
+
+func _enter_station() -> void:
+	step_done(1)
+	checkpoint(Palette.bl(16, -7, 0), PI / 2, false)
+	say([
+		["Dr. Voss", "(comm) The stabilizer clamps the seam shut around Nova. Power its three nodes, then start it from the control room upstairs."],
 		["You", "The station looks wrecked on both sides. Unstable supports everywhere."],
-		["Dr. Voss", "Then use them. Press [E] near an unstable structure to stress it, and four strains will bring it down. [G] sends a pulse through every linked structure within six metres."],
-		["Dr. Voss", "Careful, though. Every extra reaction in a chain adds instability to the area."],
-	], func(): objective("Power the three nodes (0 / 3), then reach the control room."))
+		["Dr. Voss", "(comm) Then use them. Careful, though: every extra reaction in a chain adds instability to the area."],
+	], func():
+		hud.tutorial("Structures and Chain Reactions", "Unstable structures glow when you're close. Press [E] next to one to stress it; four strains bring it down (and a Fracture Burst damages them too).\n\n[G] CHAIN REACTION sends a pulse through every LINKED structure within 6 m, breaking a whole network at once. Each extra link adds instability.\n\nWhat you break in one reality often cracks in the other.")
+		objective("Power the three nodes (0 / 3), then reach the control room.")
+		_point_next_node())
+
+
+func _point_next_node() -> void:
+	for it in node_its:
+		if not (it as Interactable).get_meta("done", false):
+			waypoint((it as Interactable).global_position, (it as Interactable).prompt)
+			return
+	waypoint(Palette.bl(-4, 7.5, 5), "Stabilizer")
 
 
 func _node_pos(i: int, fb: Vector3) -> Vector3:
@@ -69,6 +127,8 @@ func _make_node(i: int, pos: Vector3, reality := -1) -> Interactable:
 	var l := beacon(pos + Vector3(0, 1.8, 0), Palette.AMBER, 0.4)
 	node_lights.append(l)
 	it.set_meta("light", l)
+	it.set_meta("index", i)
+	node_its.append(it)
 	return it
 
 
@@ -110,7 +170,7 @@ func _build_node2() -> void:
 	blocker(p + Vector3(-1.6, 1.3, 0.2), Vector3(0.2, 2.6, 2.6), c, NOVA)
 	blocker(p + Vector3(1.6, 1.3, 0.2), Vector3(0.2, 2.6, 2.6), c, NOVA)
 	var sign := Label3D.new()
-	sign.text = "SECURITY LOCKDOWN"
+	sign.text = "SECURITY LOCKDOWN\n(not in Veyra?)"
 	sign.modulate = Palette.AMBER
 	sign.font_size = 48
 	add_child(sign)
@@ -133,22 +193,30 @@ func _on_node(it: Interactable) -> void:
 	var m := l.material_override as StandardMaterial3D
 	m.albedo_color = Palette.CYAN
 	m.emission = Palette.CYAN
+	it.set_meta("done", true)
 	nodes_on += 1
+	step_done(1 + int(it.get_meta("index")))
 	objective("Power the three nodes (%d / 3), then reach the control room." % nodes_on)
+	_point_next_node()
 	if nodes_on == 1:
 		say([
 			["You", "Node online. Doctor, when I broke that wall in Nova, the same wall in Veyra cracked too."],
 			["Dr. Voss", "(comm) The two sides share structure at this anchor point. Push on one and the other feels it."],
 			["You", "So everything we do here hurts somebody over there?"],
-			["Dr. Voss", "(comm) ...Let's focus on the nodes."],
-		])
+			["Dr. Voss", "(comm) ...Let's focus on the nodes. And watch the doors, the power surge woke up more of the patrol."],
+		], func():
+			spawn_wave([Palette.bl(14, -4, 3), Palette.bl(14, -10, 3), Palette.bl(10, -7, 3)], func(): toast("Reinforcements down."), true))
+	elif nodes_on == 2:
+		spawn_wave([["creature", Palette.bl(0, -4, 0)], ["creature", Palette.bl(6, 2, 0)], ["elite", Palette.bl(10, 0, 4)]], func(): toast("Area clear."), true)
+		toast("Something's coming through the seam. Get ready!", 3.0)
 	elif nodes_on == 3:
 		stabilizer.enabled = true
-		objective("All nodes powered. Activate the stabilizer in the upstairs control room.")
+		objective("All nodes powered. Activate the stabilizer in the upstairs control room.", Palette.bl(-4, 7.5, 5), "Stabilizer")
 		say([["Dr. Voss", "(comm) All three nodes are live! Get to the control room. Upstairs, west side."]])
 
 
 func _activate_stabilizer(_i: Interactable) -> void:
+	step_done(5)
 	say([
 		["Dr. Voss", "(comm) Stabilizer spinning up. Nova's grid is locking back into phase. It's working!"],
 		["You", "Wait. Something's wrong. The Veyra side, the walls are crumbling, the water's rising."],
@@ -162,6 +230,7 @@ func _stabilizer_fx() -> void:
 	FX.sphere(self, Palette.bl(-4, 7.5, 5.5), 30.0, Palette.CYAN, 1.2)
 	await get_tree().create_timer(0.8).timeout
 	await hud.fade_out(0.6)
+	clear_enemies()
 	_scene5()
 	await hud.fade_in(0.8)
 
@@ -170,16 +239,34 @@ func _stabilizer_fx() -> void:
 
 func _scene5() -> void:
 	set_scene(5, "Investigate the damaged Veyra station.")
+	steps(["Survive the quiet storm", "Investigate the damage (0 / 3)", "Follow the west tunnel to the sanctuary",
+		"Talk to the stranger", "Defend the sanctuary", "Take the service exit toward the reactor"])
 	RealityManager.set_reality(VEYRA)
 	player.reality_shift.locked = true
 	player.reality_shift.lock_reason = "The stabilizer has pinned the seam shut. You are stuck in Veyra."
 	if stabilizer:
 		stabilizer.enabled = false
+	await get_tree().physics_frame
+	await get_tree().physics_frame
 	place_player(ground(Palette.bl(-6.5, 6.0, 5.2)), PI)
 	# stabilizer damage in Veyra: collapsed debris + flicker lights
 	for p in [Palette.bl(2, 2, 0.6), Palette.bl(-6, -2, 0.6), Palette.bl(10, 4, 0.6)]:
 		blocker(p, Vector3(1.6, 1.2, 1.4), Palette.VCONCRETE.darkened(0.3), VEYRA)
 	omni(Palette.bl(6, -8.0, 1.5), Palette.AMBER, 1.5, 6.0)
+	tunnel_gate = gate(Palette.bl(-18.45, 7, 1.8), Vector3(0.4, 3.6, 3.6), "Investigate the damage first")
+	say([
+		["You", "The water's higher than before. Everything is cracking."],
+		["You", "And something's moving down there. The stabilizer pulse has driven the creatures wild."],
+	], func():
+		objective("Survive the quiet storm: defeat the creatures. (You can't shift: you're stuck in Veyra.)")
+		spawn_wave([["creature", Palette.bl(6, -4, 0)], ["creature", Palette.bl(-4, -6, 0)], ["creature", Palette.bl(12, 4, 0)]],
+			_storm_cleared, true))
+
+
+func _storm_cleared() -> void:
+	storm_cleared = true
+	step_done(0)
+	checkpoint(ground(Palette.bl(-6.5, 6.0, 5.2)), PI, false)
 	var clue_defs := [
 		[Location.node_pos(veyra_room, "SM_PowerNode_01", Palette.bl(6, -8.9, 0)), "Inspect the drained power node", [
 			["You", "This node is completely dark, burned out from the inside. It's the twin of the one I powered in Nova."],
@@ -188,54 +275,93 @@ func _scene5() -> void:
 			["You", "The cracks are fresh. Same pattern as the wall I brought down, only far worse."]]],
 		[Palette.bl(-9.5, 0, 0), "Inspect the survivors' belongings", [
 			["You", "Blankets, lanterns, a child's drawing of the station. People were living here, today."],
-			["You", "They left in a hurry."]]],
+			["You", "Footprints lead west, into the tunnel. They left in a hurry."]]],
 	]
 	for c in clue_defs:
 		var pos: Vector3 = c[0]
 		var lines: Array = c[2]
-		var it := interactable(ground(Vector3(pos.x, pos.y + 0.5, pos.z)), c[1], func(_i): _on_clue(lines), VEYRA, 0.0, 2.4)
+		var it := interactable(ground(Vector3(pos.x, pos.y + 0.5, pos.z)), c[1], func(i): _on_clue(i, lines), VEYRA, 0.0, 2.4)
 		it.marker_height = 1.6
-	mira = npc(ground(Palette.bl(-9.5, 7.5, 5.2)), "Mira", Palette.FOREST, _talk_mira, VEYRA, deg_to_rad(-90))
-	say([
-		["You", "The water's higher than before. Everything is cracking."],
-		["Mira", "Don't move! You... you're one of them. A Nova ghost. Your stabilizer just tore the east platform in half."],
-	], func():
-		_mira_stage = 1
-		objective("Talk to the stranger."))
+	objective("Investigate the damage the stabilizer caused (0 / 3).")
+	_point_next_clue()
+
+
+func _point_next_clue() -> void:
+	for n in get_tree().get_nodes_in_group("interactable"):
+		var it := n as Interactable
+		if it.prompt.begins_with("Inspect") and it.enabled:
+			waypoint(it.global_position, "Clue")
+			return
+	waypoint(null)
+
+
+func _on_clue(it: Interactable, lines: Array) -> void:
+	clues += 1
+	it.enabled = false
+	step_text(1, "Investigate the damage (%d / 3)" % clues)
+	say(lines, func():
+		if clues >= 3:
+			step_done(1)
+			open_gate(tunnel_gate)
+			_build_sanctuary()
+			objective("Follow the footprints through the west tunnel.", s3(0, -9, 0), "Sanctuary")
+		else:
+			objective("Investigate the damage the stabilizer caused (%d / 3)." % clues)
+			_point_next_clue())
+
+
+func _build_sanctuary() -> void:
+	mira = npc(ground(s3(0, -7.5, 0.5)), "Mira", Palette.FOREST, _talk_mira, VEYRA, PI / 2 + PI)
+	for p in [s3(-3, -6, 0.5), s3(3.5, -5.5, 0.5)]:
+		var lantern := beacon(ground(p), Palette.LANTERN, 0.5)
+		lantern.scale = Vector3(1.5, 1, 1.5)
+	trigger(s3(0, -9.5, 0), 4.0, func():
+		step_done(2)
+		checkpoint(ground(s3(0, -9.5, 0.5)), -PI / 2, false)
+		objective("Talk to the stranger.", mira.global_position, "Stranger"))
 
 
 func _talk_mira(_i: Interactable) -> void:
 	match _mira_stage:
-		0, 1:
-			_mira_stage = 2
+		0:
+			_mira_stage = 1
+			step_done(2)
+			step_done(3)
 			say([
-				["Mira", "I'm Mira. This is Veyra. It's not a theory or an echo, it's my home, and people live here."],
+				["Mira", "Don't move! You... you're one of them. A Nova ghost. Your stabilizer just tore the east platform in half."],
+				["Mira", "I'm Mira. This is Veyra. It's not a theory or an echo, it's my home, and people live here. These people."],
 				["You", "I didn't know. I was told this place was empty. A reflection."],
 				["Mira", "Every time your city 'stabilizes', ours loses a district. We call them the quiet storms."],
-				["Mira", "If you don't believe me, look around. Look at what your machine just did."],
-			], func(): objective("Investigate the damage (%d / 3), then speak with Mira." % clues))
+				["You", "I saw the damage. The nodes, the cracks, the shelter. I'm sorry."],
+				["Mira", "Sorry won't... wait. Listen. Those are drones. YOUR drones, coming through the breach the stabilizer tore open."],
+				["Mira", "If you're really sorry, help us hold them off!"],
+			], _defend)
+		1:
+			say([["Mira", "Hold them at the entrance! Don't let them reach the families!"]])
 		2:
-			if clues < 3:
-				say([["Mira", "Look around first. Then tell me Veyra isn't real."]])
-			else:
+			say([
+				["Mira", "You actually fought for us. Alright, Nova. I believe you."],
+				["Mira", "The stabilizers are only the outer ring of it. Everything feeds into the central reactor, where the seam was first cut."],
+				["Mira", "Take the old service exit on the west side. It runs straight down to the reactor. I'll meet you there."],
+			], func():
 				_mira_stage = 3
-				say([
-					["You", "I saw it. The nodes, the cracks, the shelter. I'm sorry."],
-					["Mira", "Sorry won't stop the next storm. The stabilizers are only the outer ring of it."],
-					["Mira", "Everything feeds into the central reactor, where the seam was first cut. Whatever your doctor is planning, it's happening there."],
-					["Mira", "Take the west tunnel. I'll find my own way and meet you near the reactor."],
-				], func():
-					objective("Head through the west tunnel to the Central Reactor.")
-					exit_marker(ground(Palette.bl(-17.0, 7, 0.5)), Palette.FOREST.lightened(0.4))
-					trigger(Palette.bl(-17.0, 7, 0), 2.6, func(): completed.emit()))
+				var ex := ground(s3(-14.2, -1, 0.5))
+				objective("Take the service exit toward the Central Reactor.", ex, "Service exit")
+				exit_marker(ex, Palette.FOREST.lightened(0.4))
+				trigger(s3(-14.2, -1, 0), 2.6, func():
+					step_done(5)
+					completed.emit()))
 		_:
-			say([["Mira", "The west tunnel. Go."]])
+			say([["Mira", "The service exit, west side. Go."]])
 
 
-func _on_clue(lines: Array) -> void:
-	clues += 1
-	say(lines, func():
-		if _mira_stage >= 2:
-			objective("Investigate the damage (%d / 3), then speak with Mira." % clues)
-		if clues >= 3:
-			objective("Speak with Mira."))
+func _defend() -> void:
+	objective("Defend the sanctuary from the drones coming through the breach.")
+	waypoint(null)
+	var e := s3(0, -11, 0)
+	spawn_wave([e + Vector3(4, 3, -3), e + Vector3(5, 3, 3), e + Vector3(8, 3.5, 0), ["elite", e + Vector3(10, 4, 0)],
+		["creature", ground(Palette.bl(-26, 7, 0.5))]], func():
+			sanctuary_cleared = true
+			_mira_stage = 2
+			step_done(4)
+			objective("Talk to Mira.", mira.global_position, "Mira"), true)

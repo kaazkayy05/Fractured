@@ -5,7 +5,34 @@ extends CanvasLayer
 
 signal dialogue_finished
 signal title_dismissed
-signal retry_requested
+signal retry_requested(mode: String)     # "checkpoint" or "chapter"
+signal quit_to_title
+
+var _cross: Label
+var _cross_t := 0.0
+var _waypoint: Waypoint
+var _wp_pos = null
+var _wp_label := ""
+var _steps_panel: PanelContainer
+var _steps_label: Label
+var _hostiles: Label
+var _boss_box: VBoxContainer
+var _boss_name: Label
+var _boss_bar: ProgressBar
+var _card: Label
+var _card_sub: Label
+var _tut_panel: PanelContainer
+var _tut_title: Label
+var _tut_body: Label
+var _tut_queue: Array = []
+var _tut_cb := Callable()
+var _pause_panel: PanelContainer
+var _pause_info: Label
+var _lose_can_respawn := true
+var _vignette: ColorRect
+var _vig_amount := 0.0
+var objective_text := ""
+var steps_text := ""
 
 var player: Player
 var _root: Control
@@ -70,9 +97,65 @@ func _ready() -> void:
 	_objective.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_objective.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
-	var cross := _label(_root, 18, Color(1, 1, 1, 0.6))
-	cross.text = "+"
-	_place(cross, 0.5, 0.5, -6, -14, 12, 24)
+	_cross = _label(_root, 18, Color(1, 1, 1, 0.6))
+	_cross.text = "+"
+	_cross.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_place(_cross, 0.5, 0.5, -15, -14, 30, 24)
+
+	_waypoint = Waypoint.new()
+	_waypoint.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_waypoint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_waypoint)
+
+	_steps_panel = PanelContainer.new()
+	_place(_steps_panel, 0, 0, 16, 136, 330, 10)
+	_steps_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.03, 0.05, 0.08, 0.55), Color(0, 0, 0, 0)))
+	_steps_label = _label(_steps_panel, 15, Color(0.92, 0.95, 1.0))
+	_steps_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_steps_label.custom_minimum_size = Vector2(298, 0)
+	_steps_panel.visible = false
+	_root.add_child(_steps_panel)
+
+	_hostiles = _label(_root, 18, Color(1, 0.55, 0.45))
+	_place(_hostiles, 0.5, 0, -200, 96, 400, 26)
+	_hostiles.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+	_boss_box = VBoxContainer.new()
+	_place(_boss_box, 0.5, 0, -300, 122, 600, 46)
+	_boss_name = _label(_boss_box, 16, Palette.AMBER)
+	_boss_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boss_bar = ProgressBar.new()
+	_boss_bar.show_percentage = false
+	_boss_bar.custom_minimum_size = Vector2(600, 16)
+	_boss_bar.max_value = 1.0
+	var bf := StyleBoxFlat.new()
+	bf.bg_color = Palette.AMBER
+	_boss_bar.add_theme_stylebox_override("fill", bf)
+	var bb := StyleBoxFlat.new()
+	bb.bg_color = Color(0, 0, 0, 0.6)
+	_boss_bar.add_theme_stylebox_override("background", bb)
+	_boss_box.add_child(_boss_bar)
+	_boss_box.visible = false
+	_root.add_child(_boss_box)
+
+	_card = _label(_root, 46, Color(1, 1, 1))
+	_place(_card, 0.5, 0.5, -500, -150, 1000, 60)
+	_card.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_card_sub = _label(_root, 22, Palette.CYAN)
+	_place(_card_sub, 0.5, 0.5, -500, -88, 1000, 34)
+	_card_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_card.modulate.a = 0.0
+	_card_sub.modulate.a = 0.0
+
+	_vignette = ColorRect.new()
+	_vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vs := Shader.new()
+	vs.code = "shader_type canvas_item; uniform float amount = 0.0; void fragment(){ vec2 d = UV - vec2(0.5); float v = smoothstep(0.32, 0.75, length(d)); COLOR = vec4(0.75, 0.05, 0.03, v * amount); }"
+	var vm := ShaderMaterial.new()
+	vm.shader = vs
+	_vignette.material = vm
+	_root.add_child(_vignette)
 
 	_prompt = _label(_root, 20, Palette.CYAN)
 	_place(_prompt, 0.5, 1, -450, -235, 900, 30)
@@ -132,6 +215,55 @@ func _ready() -> void:
 	_credits.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_place(_credits, 0.5, 0, -450, 800, 900, 900)
 	_credits.visible = false
+
+	# tutorial card (pauses the game like dialogue)
+	_tut_panel = PanelContainer.new()
+	_place(_tut_panel, 0.5, 0.5, -330, -170, 660, 300)
+	_tut_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.04, 0.05, 0.09, 0.95), Palette.AMBER))
+	var tv := VBoxContainer.new()
+	tv.add_theme_constant_override("separation", 10)
+	_tut_panel.add_child(tv)
+	var tk := _label(tv, 14, Palette.AMBER)
+	tk.text = "NEW ABILITY / TIP"
+	_tut_title = _label(tv, 30, Color(1, 1, 1))
+	_tut_body = _label(tv, 19, Color(0.9, 0.93, 0.97))
+	_tut_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tut_body.custom_minimum_size = Vector2(620, 150)
+	var th := _label(tv, 14, Color(0.7, 0.7, 0.7))
+	th.text = "[E / Space / Enter / Click] got it"
+	th.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_tut_panel.visible = false
+	_root.add_child(_tut_panel)
+
+	# pause menu
+	_pause_panel = PanelContainer.new()
+	_pause_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_pause_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.02, 0.03, 0.05, 0.88), Color(0, 0, 0, 0)))
+	var pc := CenterContainer.new()
+	_pause_panel.add_child(pc)
+	var ph := HBoxContainer.new()
+	ph.add_theme_constant_override("separation", 48)
+	pc.add_child(ph)
+	var pv := VBoxContainer.new()
+	pv.add_theme_constant_override("separation", 12)
+	ph.add_child(pv)
+	var pt := _label(pv, 40, Color(1, 1, 1))
+	pt.text = "PAUSED"
+	for b in [["Resume", func(): toggle_pause()],
+			["Respawn at checkpoint", func(): toggle_pause(); retry_requested.emit("checkpoint")],
+			["Restart chapter", func(): toggle_pause(); retry_requested.emit("chapter")],
+			["Quit to title", func(): toggle_pause(); quit_to_title.emit()]]:
+		var btn := Button.new()
+		btn.text = b[0]
+		btn.custom_minimum_size = Vector2(280, 44)
+		btn.add_theme_font_size_override("font_size", 20)
+		btn.pressed.connect(b[1])
+		pv.add_child(btn)
+	_pause_info = _label(ph, 16, Color(0.88, 0.92, 0.97))
+	_pause_info.custom_minimum_size = Vector2(560, 0)
+	_pause_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_pause_panel.visible = false
+	_root.add_child(_pause_panel)
 
 
 func _bar(parent: Control, title: String, c: Color, lab: Label = null) -> ProgressBar:
@@ -199,6 +331,27 @@ func _process(delta: float) -> void:
 		_credits.offset_bottom = y + 900
 	if player == null or not is_instance_valid(player):
 		return
+	_cross_t = maxf(0.0, _cross_t - delta)
+	if _cross_t <= 0.0:
+		_cross.text = "+"
+		_cross.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
+	var low := clampf((35.0 - player.health) / 35.0, 0.0, 1.0) * (0.55 + 0.25 * sin(Time.get_ticks_msec() / 180.0))
+	_vig_amount = maxf(low, _vig_amount - delta * 2.0)
+	(_vignette.material as ShaderMaterial).set_shader_parameter("amount", _vig_amount)
+	_update_waypoint()
+	var n := 0
+	var boss: EnemyAI = null
+	for e in get_tree().get_nodes_in_group("enemy"):
+		var en := e as EnemyAI
+		if en and en.alive and en.state == EnemyAI.State.CHASE:
+			n += 1
+		if en and en.alive and en.kind == EnemyAI.Kind.GUARDIAN:
+			boss = en
+	_hostiles.text = ("HOSTILES ENGAGED: %d" % n) if n > 0 else ""
+	_boss_box.visible = boss != null
+	if boss:
+		_boss_name.text = boss.display_name.to_upper() + ("   [SHIELDED: activate a convergence node]" if boss.shield else "   [SHIELD DOWN: attack!]")
+		_boss_bar.value = boss.hp / boss.max_hp
 	_hp.value = player.health
 	_en.value = player.fracture.energy
 	_inst.value = InstabilityManager.value
@@ -219,7 +372,7 @@ func _process(delta: float) -> void:
 	if player.defense.counter_ready > 0:
 		cd.append("COUNTER READY")
 	_cooldowns.text = "\n".join(cd)
-	var c: Array[String] = ["WASD move · Space jump · Shift sprint · Mouse look · Esc free mouse"]
+	var c: Array[String] = ["WASD move · Space jump · Shift sprint · Mouse look · Esc pause menu"]
 	if player.has_ability("shift"):
 		c.append("Q  Reality Shift")
 	if player.has_ability("burst"):
@@ -241,6 +394,133 @@ func _process(delta: float) -> void:
 
 func set_objective(text: String) -> void:
 	_objective.text = text
+	objective_text = text
+
+
+func set_steps(title: String, items: Array) -> void:
+	## items: [[text, done], ...] — the chapter checklist on the left
+	if items.is_empty():
+		_steps_panel.visible = false
+		steps_text = ""
+		return
+	var lines: Array[String] = [title.to_upper()]
+	var current_marked := false
+	for it in items:
+		var done: bool = it[1]
+		var prefix := "[x] " if done else ("> " if not current_marked else "[ ] ")
+		if not done:
+			current_marked = true
+		lines.append(prefix + str(it[0]))
+	steps_text = "\n".join(lines)
+	_steps_label.text = steps_text
+	_steps_panel.visible = true
+	_steps_panel.reset_size()
+
+
+func set_waypoint(pos, label := "") -> void:
+	## pos: Vector3 or null
+	_wp_pos = pos
+	_wp_label = label
+
+
+func _update_waypoint() -> void:
+	var cam := player.camera
+	if _wp_pos == null or cam == null or _overlay.visible:
+		_waypoint.active = false
+		_waypoint.queue_redraw()
+		return
+	var p: Vector3 = _wp_pos
+	var vp := get_viewport().get_visible_rect().size
+	var dist := player.global_position.distance_to(p)
+	var behind := cam.is_position_behind(p + Vector3(0, 1.2, 0))
+	var sp := cam.unproject_position(p + Vector3(0, 1.2, 0))
+	var margin := 48.0
+	var on := not behind and sp.x > margin and sp.x < vp.x - margin and sp.y > margin and sp.y < vp.y - margin
+	if behind:
+		sp = vp - sp          # mirror so the arrow points the right way
+	var centre := vp * 0.5
+	if not on:
+		var d := (sp - centre)
+		if d.length() < 1.0:
+			d = Vector2(0, 1)
+		var k := minf((vp.x * 0.5 - margin) / maxf(absf(d.x), 0.001), (vp.y * 0.5 - margin) / maxf(absf(d.y), 0.001))
+		sp = centre + d * k
+		_waypoint.arrow = d.angle()
+	_waypoint.active = true
+	_waypoint.on_screen = on
+	_waypoint.pos = sp
+	_waypoint.text = ("%s  %dm" % [_wp_label, int(dist)]) if _wp_label != "" else "%dm" % int(dist)
+	_waypoint.queue_redraw()
+
+
+func chapter_card(title: String, sub: String) -> void:
+	_card.text = title
+	_card_sub.text = sub
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(_card, "modulate:a", 1.0, 0.6)
+	tw.tween_property(_card_sub, "modulate:a", 1.0, 0.6)
+	tw.chain().tween_interval(2.6)
+	tw.chain().set_parallel(true)
+	tw.tween_property(_card, "modulate:a", 0.0, 0.8)
+	tw.tween_property(_card_sub, "modulate:a", 0.0, 0.8)
+
+
+func tutorial(title: String, body: String, cb := Callable()) -> void:
+	## Pausing card that explains a mechanic. Queued if dialogue / another card is up.
+	_tut_queue.append([title, body, cb])
+	if not _tut_panel.visible and not _dlg_panel.visible:
+		_next_tutorial()
+
+
+func _next_tutorial() -> void:
+	if _tut_queue.is_empty():
+		return
+	var t: Array = _tut_queue.pop_front()
+	_tut_title.text = t[0]
+	_tut_body.text = t[1]
+	_tut_cb = t[2]
+	_tut_panel.visible = true
+	get_tree().paused = true
+
+
+func _close_tutorial() -> void:
+	_tut_panel.visible = false
+	get_tree().paused = _dlg_panel.visible
+	if player:
+		player.interact_block_until = Time.get_ticks_msec() + 250
+	var cb := _tut_cb
+	_tut_cb = Callable()
+	if cb.is_valid():
+		cb.call()
+	if not _tut_queue.is_empty():
+		_next_tutorial()
+
+
+func in_tutorial() -> bool:
+	return _tut_panel.visible
+
+
+func hitmarker(armoured: bool) -> void:
+	_cross.text = "x"
+	_cross.add_theme_color_override("font_color", Color(0.75, 0.8, 0.85) if armoured else Color(1, 0.85, 0.3))
+	_cross_t = 0.12
+
+
+func hurt(amount: float) -> void:
+	_vig_amount = maxf(_vig_amount, clampf(0.35 + amount / 30.0, 0.0, 1.0))
+
+
+func toggle_pause() -> void:
+	if _pause_panel.visible:
+		_pause_panel.visible = false
+		get_tree().paused = false
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	else:
+		_pause_info.text = "CURRENT OBJECTIVE\n%s\n\n%s\n\nCONTROLS\n%s\n\nTIPS\n· Drones are armoured in Nova; creatures are armoured in Veyra. Grey damage numbers = armoured. Shift [Q] to make them weak (gold numbers).\n· Guard [RMB] just before a hit lands for a Perfect Counter; your next strike deals 2.5x damage.\n· Health regenerates after a few seconds out of combat. Cyan cubes heal; violet crystals give Fracture Energy.\n· Follow the diamond waypoint marker to your objective." % [objective_text, steps_text, _controls.text]
+		_pause_panel.visible = true
+		get_tree().paused = true
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func set_scene_title(text: String) -> void:
@@ -324,6 +604,8 @@ func _advance() -> void:
 		dialogue_finished.emit()
 		if cb.is_valid():
 			cb.call()
+		if not _dlg_panel.visible and not _tut_panel.visible and not _tut_queue.is_empty():
+			_next_tutorial()
 	else:
 		_show_line()
 
@@ -332,15 +614,26 @@ func show_title() -> void:
 	_overlay_mode = "title"
 	_overlay.visible = true
 	_overlay_text.text = "F R A C T U R E D\n\nTwo realities. One city. One experiment that broke them apart.\n\n" \
+		+ "HOW TO PLAY\nFollow the objective at the top of the screen and the diamond waypoint marker.\n" \
+		+ "Your chapter checklist is on the left. New abilities are explained as you unlock them.\n" \
+		+ "Fight with [LMB], guard with [RMB], and shift between the two realities with [Q] (from chapter 2).\n" \
+		+ "Esc opens the pause menu (controls, tips, respawn).\n\n" \
 		+ "[Enter] or [Click] to begin\n\n\nCredits (gameplay owners): Research Facility (Hali) · City Streets (Kayla) · Transit Station (Megan) · Central Reactor (Zion)\n" \
 		+ "F9 skips to the next scene (testing)"
 	get_tree().paused = true
 
 
-func show_lose(reason: String) -> void:
+func show_lose(reason: String, can_respawn := true) -> void:
 	_overlay_mode = "lose"
+	_lose_can_respawn = can_respawn
 	_overlay.visible = true
-	_overlay_text.text = "REALITY COLLAPSED\n\n%s\n\n[R] or [Enter] retry from the last checkpoint" % reason
+	_tut_panel.visible = false
+	_tut_queue.clear()
+	_dlg_panel.visible = false
+	if can_respawn:
+		_overlay_text.text = "YOU WERE DEFEATED\n\n%s\n\n[R] or [Enter] respawn at the last checkpoint\n[Backspace] restart the whole chapter" % reason
+	else:
+		_overlay_text.text = "REALITY COLLAPSED\n\n%s\n\n[R] or [Enter] restart the chapter" % reason
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = true
 
@@ -377,7 +670,28 @@ func _input(event: InputEvent) -> void:
 		if event.is_action_pressed("retry") or event.is_action_pressed("advance"):
 			get_viewport().set_input_as_handled()
 			hide_overlay()
-			retry_requested.emit()
+			retry_requested.emit("checkpoint" if _lose_can_respawn else "chapter")
+		elif event is InputEventKey and event.pressed and event.keycode == KEY_BACKSPACE:
+			get_viewport().set_input_as_handled()
+			hide_overlay()
+			retry_requested.emit("chapter")
+		return
+	if _pause_panel.visible:
+		if event.is_action_pressed("pause"):
+			get_viewport().set_input_as_handled()
+			toggle_pause()
+		return
+	if _tut_panel.visible:
+		var go := event.is_action_pressed("interact") or event.is_action_pressed("jump") or event.is_action_pressed("advance")
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			go = true
+		if go:
+			get_viewport().set_input_as_handled()
+			_close_tutorial()
+		return
+	if event.is_action_pressed("pause") and not _dlg_panel.visible:
+		get_viewport().set_input_as_handled()
+		toggle_pause()
 		return
 	if _overlay_mode == "credits":
 		if event.is_action_pressed("advance"):

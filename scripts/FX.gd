@@ -27,6 +27,28 @@ static func sphere(parent: Node, pos: Vector3, radius: float, c: Color, time := 
 	tw.chain().tween_callback(mi.queue_free)
 
 
+static func number(parent: Node, pos: Vector3, value: float, c := Color(1, 1, 1), big := false) -> void:
+	## floating damage number
+	if parent == null or not parent.is_inside_tree():
+		return
+	var l := Label3D.new()
+	l.text = str(int(round(value)))
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.no_depth_test = true
+	l.fixed_size = true
+	l.pixel_size = 0.0011 if big else 0.0008
+	l.font_size = 48
+	l.outline_size = 10
+	l.modulate = c
+	parent.add_child(l)
+	l.global_position = pos + Vector3(randf_range(-0.3, 0.3), 0, randf_range(-0.3, 0.3))
+	var tw := l.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(l, "position:y", l.position.y + 1.2, 0.7).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tw.tween_property(l, "modulate:a", 0.0, 0.7).set_delay(0.25)
+	tw.chain().tween_callback(l.queue_free)
+
+
 static func ring(parent: Node, pos: Vector3, radius: float, c: Color, time := 0.4) -> void:
 	if parent == null:
 		return
