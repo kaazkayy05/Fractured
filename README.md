@@ -1,76 +1,62 @@
-# Fractured
+﻿# Fractured
 
-Fractured is a 3D action adventure set in two connected realities, Nova and Veyra. The canal crossing is the current playable slice: explore the Nova transit station, cross between the cities, recover the echo, and return to the fracture.
+Fractured is a third-person action adventure about Nova and Veyra, two versions of the same city merging. Explore, fight, shift realities, and manipulate the environment to open routes, manage instability, and discover why the worlds were separated.
 
-## Play the full story (Scenes 1–8)
+## Play the story
 
-**Play in the browser:** https://kaazkayy05.github.io/Fractured/ (built from the `gh-pages` branch).
+Open the repository root `project.godot` in Godot 4.7.2 and press **F5**. Install Git LFS and run `git lfs pull` first if the imported 3D assets are missing. The story is an ordered eight-scene campaign:
 
-Or open the **root** `project.godot` in Godot 4.7.2 (after `git lfs pull`) and press F5. The game runs the whole scene breakdown in order: Research Facility, City Streets, Transit Station, Central Reactor, then the merged city and credits. City Streets uses web-weight copies of the team's Nova/Veyra city meshes (`cities/`), made from `playtest/worlds/` by `art/scripts/build_city_web.py`.
+1. **The Experiment — Research Facility:** Talk with Dr. Voss and activate three consoles. The experiment fails and reveals Veyra.
+2. **The First Shift — Research Facility:** Learn Reality Shift and Fracture Energy; shift around blocked routes and escape.
+3. **A City Out of Place — City Streets:** Fight hostile security and reach the transit station. Enemies react to the active reality.
+4. **The Forgotten Station — Transit Station:** Manipulate structures, trigger linked reactions, activate three power nodes, and reach the control room.
+5. **Someone on the Other Side — Veyra Station and Sanctuary:** Investigate the damage, defend the survivors, meet Mira, and learn the route to the reactor.
+6. **The Breaking Point — Central Reactor:** Fight through overlapping areas, watch instability, and reach the reactor chamber.
+7. **The Heart of the Fracture — Central Reactor:** Defeat the guardian and activate three convergence nodes before critical instability.
+8. **A World Reborn — Merged City:** Speak with Mira, explore the changed city, reach the viewpoint, and roll credits.
 
-To rebuild the browser version: Project → Export → Web, which writes `build/web/`. Then publish that folder to the `gh-pages` branch.
+Each chapter presents a title card, a current objective, a checklist, tutorial cards as mechanics unlock, and a waypoint with distance. The pause menu includes the objective, controls, tips, and checkpoint options. Health reaching zero returns the player to the last checkpoint. During the final encounter, critical instability that reaches 100 ends the attempt; stabilize the reactor before that happens. Completing the guardian encounter and all convergence nodes merges the realities.
 
-| Key | Action | Unlocked in |
+To start at a particular scene for development, run `Godot --path . -- --scene=4`. In game, **F9** skips to the next scene for testing.
+
+## Controls
+
+| Input | Action | Available |
 | --- | --- | --- |
-| WASD / Space / Shift / Mouse | Move, jump, sprint, look | Scene 1 |
-| Esc | Pause menu: objective, checklist, controls, tips, respawn, restart chapter | Scene 1 |
-| E | Interact; hold E on power and convergence nodes | Scene 1 |
-| LMB / RMB | Attack combo / Guard (guard just before a hit to counter) | Scene 1 (field kit in the armory) |
-| Q / F | Reality Shift / Fracture Burst | Scene 2 |
-| C / V | Echo Projection / Rift Recall | Scene 3 |
-| E / G | Structural Manipulation (unstable structures) / Chain Reaction | Scene 4 |
-| F9 | Skip to the next scene (testing) | any |
+| WASD, Space, Shift, Mouse | Move, jump, sprint, look | Scene 1 |
+| Esc | Pause menu | Scene 1 |
+| E | Interact; hold on power and convergence nodes | Scene 1 |
+| LMB / RMB | Attack / guard; time guard to counter | Scene 1, after field kit |
+| Q | Reality Shift | Scene 2 |
+| F | Fracture Burst | Scene 2 |
+| C | Echo Projection | Scene 3 |
+| V | Rift Recall | Scene 3 |
+| E / G | Structural Manipulation / Environmental Chain Reaction | Scene 4 |
+| F9 | Skip to next scene (testing) | Any scene |
 
-To start at a given scene, run `Godot --path . -- --scene=4`. Win by merging the realities in Scene 7. If your health reaches 0 you respawn at the last checkpoint (surviving enemies regroup). If instability hits the critical limit in the final encounter, the chapter restarts.
+## Mechanics
 
-### Direction, combat and enemies
+- **Reality Shift (Hali, Q):** 3-second cooldown; preserves position and momentum, finds a safe landing spot, adds 5 instability. At 60 or higher instability, a shift gives 10 Fracture Energy.
+- **Fracture Energy and Burst (Hali, F):** Energy is capped at 100; successful hits grant 5. Burst costs 40, deals 25 damage within 4 m, interrupts attacks, affects unstable structures, has a 5-second cooldown, and adds 15 instability.
+- **Structural Manipulation (Megan, E):** Within 3 m, reduce a structure's 0–100 stability by 25. At zero it collapses or transforms; linked structures can affect the other reality.
+- **Environmental Chain Reaction (Megan, G):** A 6 m pulse affects connected unstable structures, has a 10-second cooldown, and adds 10 instability for each reaction after the first. Destroying generators can disable linked defenses and doors.
+- **Echo Projection (Kayla, C):** Replays recent movement to distract enemies and activate triggers; the echo lasts 8 seconds. Rift Recall makes its location a teleport anchor.
+- **Rift Recall (Kayla, V):** Costs 25 energy and has a 12-second cooldown. Without an echo, returns to the position from 4 seconds earlier; with an echo, moves to it and refreshes its lifetime by 4 seconds.
+- **Reality-based enemies and instability (Zion):** Enemies respond to the active reality and rising instability. Shifts, bursts, reactions, structure collapses, and enemy damage to structures affect the 0–100 meter. After 10 seconds without an increase, instability decays by 1 every 3 seconds. Distortions begin at 30; enemies intensify at 60; hazards activate at 90. Stabilizers and convergence nodes provide ways to lower it.
 
-- **Direction:** every chapter opens with a title card and has a checklist on the left. The objective sits at the top of the screen, and a diamond waypoint marker shows where to go, with its distance. Tutorial cards explain each ability when you unlock it.
-- **Enemies:** each one has a health bar and pops damage numbers when hit. Every type follows the rules of the active reality, so shifting is a combat decision:
-  - **Security Drone:** armoured and ranged in Nova; unarmoured and rushes you in Veyra.
-  - **Command Drone (elite):** heavier armour and 3-round bursts in Nova; dash strikes in Veyra.
-  - **Veyra Stalker:** a ground creature. Armoured, fast, with a telegraphed lunge in Veyra; slow and takes +25% damage in Nova.
-  - **Reactor Guardian:** the 4 m boss. Shielded until a convergence node breaks the shield. Fires bolt volleys in Nova and slams the ground in Veyra.
-- **Health:** health regenerates after 6 s without taking damage. Cyan cubes heal and violet crystals give Fracture Energy. Lockdown gates hold you inside an encounter until it is cleared.
-- **Bigger map:** the connector wings in `art/scripts/build_wings.py` each have a Nova and a Veyra version:
-  - W1 research wing: corridor, armory, calibration hall and loading dock.
-  - W2 station concourse.
-  - W3 west tunnel to the Survivor Sanctuary (N3/V3).
-  - W4 reactor link corridors, which make R1, R2 and R3 one walkable complex.
-  - W5 city prop kit.
-- **Models:** `art/scripts/build_characters.py` builds the player, Dr. Voss, Mira, the drone, the creature, the guardian and props as rigid parts on joint pivots. `scripts/ModelRig.gd` animates them in code (walk, strike, guard, bite, slam).
+## Direction and architecture
 
-The code follows the architecture diagram, one script per box in `scripts/`:
+Nova uses clean geometry, cool light, and cyan technology. Veyra reuses recognizable landmarks with damaged concrete, roots, vegetation, and warmer light. Amber marks danger and instability; violet marks shifts and fracture effects. Keep route markers, interaction prompts, enemy windups, and objective text readable during combat.
 
-- `Main.gd` handles scene progression.
-- Location scenes (`ResearchFacility`, `CityStreets`, `TransitStation`, `CentralReactor`) extend `Location.gd`.
-- Player components: `Player`, `RealityShift`, `FractureEnergy`, `Combat`, `DefensiveCounter`, `EchoProjection`, `ChainReaction`.
-- World scripts: `Structure`, `EnemyAI`.
-- `RealityManager` and `InstabilityManager` are autoloads.
-- Rooms are the exported `.glb` files in `export/`, and their Blender sources are in `art/source/`.
+`Main.gd` owns the persistent player, HUD, and scene progression. Each location scene owns its chapter objectives and dialogue. Player abilities hold their own mechanic state; `RealityManager` and `InstabilityManager` coordinate world state. `EnemyAI`, `Structure`, and `HUD` read these shared systems to react and present feedback. See the scripts under `scripts/` and the four location scenes under `scenes/`.
 
-`tests/Playthrough.tscn` drives Scenes 1–8 automatically and checks that every objective point stands on real floor:
+## Verify the campaign
 
-```
+Run the automated full playthrough in Godot after the first editor scan/import:
+
+```text
+Godot --headless --editor --path . --quit
 Godot --headless --path . res://tests/Playthrough.tscn
 ```
 
-## Play the crossing
-
-Install Git LFS before cloning, or run `git lfs pull` in an existing clone. Open `playtest/project.godot` in Godot 4.7.2, let the city meshes import, and press F5.
-
-## Hali's mechanics in the crossing
-
-- **Q — Reality Shift:** Switch between Nova and Veyra in place, with a 3 second cooldown. The shift preserves movement momentum and adds 5 instability. If the destination is blocked, the player moves to the nearest safe spot.
-- **Left click — Attack:** A successful hit on an enemy or fracture target grants 5 Fracture Energy, up to 100. Stationary fracture targets in the crossing make the energy loop testable before combat is added.
-- **F — Fracture Burst:** Spend 40 energy to deal 25 damage within 4 meters. Burst cooldown is 5 seconds and each burst adds 15 instability. The integration supports damageable enemies and unstable structures that expose `take_damage` or `apply_damage`; enemies can expose `interrupt_attack` for the burst interrupt.
-- Shifting at 60 or higher instability grants 10 additional Fracture Energy. If instability does not rise for 10 seconds, it decays by 1 point every 3 seconds.
-
-The objective flow now asks the player to shift into the reality required for each route step. Q controls the world change; interacting with the route marker no longer shifts realities automatically.
-
-## Project files
-
-- `playtest/`: Godot Compatibility renderer scene, crossing controller, and Nova/Veyra city meshes
-- `interiors/`: transit station blockout, Blender source, production scripts, and review renders
-
-The current slice is built from the team's scenery work. Story locations beyond the canal crossing and final art polish remain future work.
+The playthrough checks the eight-scene route, objectives, usable interactions, combat, mechanic unlocks, encounter progression, and floor access at mission points.
