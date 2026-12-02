@@ -28,6 +28,8 @@ var shield_vis: MeshInstance3D
 var reality_shift: RealityShift
 var fracture: FractureEnergy
 var combat: Combat
+var blaster: Blaster
+var weapon := "baton"           # "baton" | "blaster"
 var defense: DefensiveCounter
 var chain: ChainReaction
 var echo: EchoProjection
@@ -95,12 +97,41 @@ func _ready() -> void:
 	reality_shift = RealityShift.new()
 	fracture = FractureEnergy.new()
 	combat = Combat.new()
+	blaster = Blaster.new()
 	defense = DefensiveCounter.new()
 	chain = ChainReaction.new()
 	echo = EchoProjection.new()
-	for c in [reality_shift, fracture, combat, defense, chain, echo]:
+	for c in [reality_shift, fracture, combat, blaster, defense, chain, echo]:
 		add_child(c)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_show_weapon.call_deferred()
+
+
+func set_weapon(w: String, announce := true) -> void:
+	if w == "blaster" and not has_ability("blaster"):
+		return
+	if w == weapon:
+		return
+	weapon = w
+	_show_weapon()
+	if announce:
+		Sound.play("sfx_weapon_switch")
+	var h := hud()
+	if h:
+		h.set_weapon(weapon)
+
+
+func _show_weapon() -> void:
+	rig.set_part_visible("Baton", weapon == "baton")
+	rig.set_part_visible("Blaster", weapon == "blaster")
+
+
+func muzzle_position() -> Vector3:
+	## tip of the blaster barrel (falls back to chest height in front of the player)
+	var tip := rig.part_point("Blaster", Vector3(0, -0.4, 0.03))
+	if tip != Vector3.INF:
+		return tip
+	return global_position + Vector3(0, 1.35, 0) + aim_forward() * 0.7
 
 
 func hud() -> HUD:
@@ -120,6 +151,9 @@ func has_ability(a: String) -> bool:
 func unlock(list: Array) -> void:
 	for a in list:
 		abilities[a] = true
+	var h := hud()
+	if h and has_ability("blaster"):
+		h.set_weapon(weapon)
 
 
 func set_yaw(yaw: float) -> void:
@@ -150,6 +184,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.pressed and control_enabled and has_ability("blaster") \
+			and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+		set_weapon("blaster" if weapon == "baton" else "baton")
 
 
 func _physics_process(delta: float) -> void:
@@ -181,12 +218,28 @@ func _physics_process(delta: float) -> void:
 	velocity.z = move_toward(velocity.z, target_v.z, accel * delta)
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
-	elif control_enabled and Input.is_action_just_pressed("jump"):
+	elif control_enabled and Input.is_action_just_pressed("jump") and _ledge == Vector3.INF:
 		velocity.y = JUMP
+		Sound.play("sfx_jump", null, -6.0)
+	# ledge climb: Space next to a ledge up to ~4 m high pulls you up onto it
+	_ledge = _find_ledge(dir) if control_enabled and not _climbing else Vector3.INF
+	if _ledge != Vector3.INF and Input.is_action_just_pressed("jump"):
+		Sound.play("sfx_climb")
+		_climb(_ledge)
+		return
+	if _climbing:
+		return
+	var fall_speed := -velocity.y
+	var was_air := not is_on_floor()
 	move_and_slide()
+	_footsteps(delta, was_air, fall_speed)
 
+	var aiming := weapon == "blaster" and (blaster.since_shot < 1.0 or (control_enabled and Input.is_action_pressed("attack")))
+	rig.aim(aiming)
 	if combat.is_attacking():
 		pass                                # Combat.face() already turned us toward the target
+	elif aiming:
+		model.rotation.y = lerp_angle(model.rotation.y, atan2(-fwd.x, -fwd.z), 0.5)
 	elif defense.guarding:
 		model.rotation.y = lerp_angle(model.rotation.y, atan2(-fwd.x, -fwd.z), 0.4)
 	elif dir.length() > 0.1:
@@ -202,7 +255,18 @@ func _physics_process(delta: float) -> void:
 		reality_shift.try_shift()
 	if has_ability("burst") and Input.is_action_just_pressed("fracture_burst"):
 		fracture.try_burst()
-	if has_ability("combat") and Input.is_action_just_pressed("attack"):
+	if has_ability("blaster"):
+		if Input.is_action_just_pressed("weapon_baton"):
+			set_weapon("baton")
+		elif Input.is_action_just_pressed("weapon_blaster"):
+			set_weapon("blaster")
+		elif Input.is_action_just_pressed("switch_weapon"):
+			set_weapon("blaster" if weapon == "baton" else "baton")
+	if weapon == "blaster" and has_ability("blaster"):
+		# hold to auto-fire; a quick tap (press + release inside one frame) still fires one shot
+		if Input.is_action_pressed("attack") or Input.is_action_just_pressed("attack"):
+			blaster.fire()
+	elif has_ability("combat") and Input.is_action_just_pressed("attack"):
 		combat.attack()
 	defense.set_guard(has_ability("guard") and Input.is_action_pressed("guard"))
 	shield_vis.visible = defense.guarding
@@ -213,6 +277,28 @@ func _physics_process(delta: float) -> void:
 	if has_ability("echo") and Input.is_action_just_pressed("recall"):
 		echo.recall()
 	_interaction(delta)
+
+
+var _step_dist := 0.0
+var _step_i := 0
+
+
+func _footsteps(_delta: float, was_air: bool, fall_speed: float) -> void:
+	if not is_on_floor():
+		return
+	if was_air and fall_speed > 4.0:
+		Sound.play("sfx_land", null, -4.0 + minf(6.0, (fall_speed - 4.0) * 0.8))
+		_step_dist = 0.0
+		return
+	var v := Vector2(velocity.x, velocity.z).length()
+	if v < 0.5:
+		_step_dist = 1.2
+		return
+	_step_dist += v * get_physics_process_delta_time()
+	if _step_dist >= (2.6 if v > SPEED + 0.5 else 1.9):
+		_step_dist = 0.0
+		_step_i = (_step_i + 1) % 3
+		Sound.play("sfx_step_%d" % _step_i, null, -9.0, 0.1, 0)
 
 
 func _interaction(delta: float) -> void:
@@ -244,6 +330,8 @@ func _interaction(delta: float) -> void:
 			h.set_prompt(("[Hold E] " if it.hold_time > 0.0 else "[E] ") + it.prompt, _hold_t / it.hold_time if it.hold_time > 0.0 else -1.0)
 		elif best is Structure:
 			h.set_prompt((best as Structure).prompt())
+		elif can_climb():
+			h.set_prompt("[Space] Climb up")
 		else:
 			h.set_prompt("")
 	if best == null or Time.get_ticks_msec() < interact_block_until:
@@ -264,6 +352,82 @@ func _interaction(delta: float) -> void:
 			(best as Structure).manipulate()
 
 
+var _ledge := Vector3.INF
+var _climbing := false
+
+
+func _find_ledge(move_dir: Vector3) -> Vector3:
+	## A walkable ledge 1.1-4.3 m above the feet, right in front of a wall the player faces / walks into.
+	var fwd := move_dir if move_dir.length() > 0.1 else -model.global_basis.z
+	fwd.y = 0
+	if fwd.length() < 0.1:
+		return Vector3.INF
+	fwd = fwd.normalized()
+	var space := get_world_3d().direct_space_state
+	var base := global_position
+	# up against a wall at chest height, or right next to the lip of a thin raised deck (no wall below it)
+	var q := PhysicsRayQueryParameters3D.create(base + Vector3(0, 1.0, 0), base + Vector3(0, 1.0, 0) + fwd * 0.9, 1)
+	q.exclude = [get_rid()]
+	var wall := space.intersect_ray(q)
+	var wall_pos: Vector3 = wall.position if wall else base + Vector3(0, 1.0, 0) + fwd * 0.35
+	var shape := PhysicsShapeQueryParameters3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.32
+	cap.height = 1.7
+	shape.shape = cap
+	shape.collision_mask = 1
+	shape.exclude = [get_rid()]
+	# try a few spots past the edge (the first can land on a thin railing - skip those)
+	for reach in [0.45, 0.9, 1.35]:
+		var probe: Vector3 = wall_pos + fwd * float(reach)
+		var top := _down_hit(space, probe, base.y)
+		if top.is_empty():
+			continue
+		var tp: Vector3 = top.position
+		var h := tp.y - base.y
+		if h < 1.1 or h > 4.3:
+			continue
+		var beyond := _down_hit(space, probe + fwd * 0.5, base.y)
+		if beyond.is_empty() or absf((beyond.position as Vector3).y - tp.y) > 0.25:
+			continue
+		# nothing over our head up to the climb height (else we're under a deck, not at its edge)
+		var up := PhysicsRayQueryParameters3D.create(base + Vector3(0, 1.0, 0), Vector3(base.x, tp.y + 1.8, base.z), 1)
+		up.exclude = [get_rid()]
+		if not space.intersect_ray(up).is_empty():
+			continue
+		shape.transform = Transform3D(Basis(), tp + Vector3(0, 0.95, 0))
+		if space.intersect_shape(shape, 1).is_empty():
+			return tp
+	return Vector3.INF
+
+
+func _down_hit(space: PhysicsDirectSpaceState3D, p: Vector3, base_y: float) -> Dictionary:
+	var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, base_y + 4.6, p.z), Vector3(p.x, base_y + 0.9, p.z), 1)
+	q.exclude = [get_rid()]
+	var hit := space.intersect_ray(q)
+	if hit.is_empty() or (hit.normal as Vector3).y < 0.7:
+		return {}
+	return hit
+
+
+func can_climb() -> bool:
+	return _ledge != Vector3.INF
+
+
+func _climb(to: Vector3) -> void:
+	_climbing = true
+	velocity = Vector3.ZERO
+	var dir := Vector3(to.x - global_position.x, 0, to.z - global_position.z)
+	face(dir)
+	var mid := Vector3(global_position.x, to.y + 0.3, global_position.z)
+	var tw := create_tween()
+	tw.tween_property(self, "global_position", mid, 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(self, "global_position", to + Vector3(0, 0.05, 0), 0.18)
+	await tw.finished
+	_climbing = false
+	_ledge = Vector3.INF
+
+
 func on_reality_shifted() -> void:
 	FX.sphere(get_parent(), global_position + Vector3(0, 1, 0), 2.5, Palette.VIOLET, 0.3)
 	var h := hud()
@@ -282,12 +446,14 @@ func take_damage(amount: float, source: Node = null, unblockable := false) -> vo
 	_hurt = 0.25
 	_since_hurt = 0.0
 	rig.flash(Color(1, 0.2, 0.15), 0.2)
+	Sound.play("sfx_hurt", null, -2.0, 0.08, 120)
 	var h := hud()
 	if h:
 		h.hurt(amount)
 	health_changed.emit(health, max_health)
 	if health <= 0.0:
 		dead = true
+		Sound.play("sfx_death")
 		died.emit()
 
 

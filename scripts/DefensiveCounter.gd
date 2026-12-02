@@ -28,6 +28,7 @@ func set_guard(on: bool) -> void:
 		on = false
 	if on and not guarding:
 		guard_time = 0.0
+		Sound.play("sfx_guard", null, -6.0)
 	guarding = on
 
 
@@ -39,8 +40,10 @@ func filter_damage(amount: float, source: Node) -> float:
 		if source is EnemyAI:
 			(source as EnemyAI).stun(1.5)
 		player.toast("PERFECT COUNTER! Strike now.")
+		Sound.play("sfx_counter")
 		FX.ring(player.get_parent(), player.global_position + Vector3(0, 1, 0), 1.6, Palette.CYAN, 0.25)
 		return 0.0
+	Sound.play("sfx_block")
 	return amount * (1.0 - GUARD_REDUCTION)
 
 

@@ -1,8 +1,22 @@
-extends Node3D
+﻿extends Node3D
 
 const FILES: Array[String] = ["res://worlds/nova.glb", "res://worlds/veyra.glb"]
 const NAMES: Array[String] = ["NOVA", "VEYRA"]
-const TITLES: Array[String] = ["Inspect the station crystal", "Reach the east entrance", "Follow the avenue to the fracture", "Recover the echo on the promenade", "Return to the fracture"]
+const TITLES: Array[String] = ["Inspect the station crystal", "Trace the signal east", "Find the source of the signal", "Recover the echo in Veyra", "Return to the fracture in Nova"]
+const STORY_BEATS: Array[String] = [
+	"A crystal at the station is answering a voice from another reality. Inspect it to trace the signal.",
+	"The crystal's signal points east. Stay in Nova and follow it to the east entrance.",
+	"The trail leads to an open fracture at the end of the avenue. Inspect the seam to locate the voice.",
+	"The echo is on the far side. Shift to Veyra and recover it on the promenade.",
+	"You have the echo, but the breach remains open. Return to the fracture in Nova."
+]
+const STORY_COMPLETIONS: Array[String] = [
+	"The crystal repeats a voice from Veyra. Its signal points east.",
+	"The signal ends at an open fracture on the avenue.",
+	"The voice is an echo trapped in Veyra. Cross over and recover it.",
+	"You have the echo. Return to Nova; the fracture is still open.",
+	"The echo settles into the crystal. The crossing falls quiet for now."
+]
 const POINTS: Array[Vector3] = [Vector3(-161.28, 6, 229.42), Vector3(-135.5, 6, 251.42), Vector3(-104, 4.5, 251.42), Vector3(-78, 6, 352), Vector3(-104, 4.5, 251.42)]
 const REQUIRED_REALITIES: Array[int] = [0, 0, 0, 1, 0]
 const TRAINING_TARGETS: Array[Vector3] = [Vector3(-135.5, 6, 255.5), Vector3(-78, 6, 356)]
@@ -22,6 +36,15 @@ var camera := Camera3D.new()
 var beacon := MeshInstance3D.new()
 var hud := Label.new()
 var marker := Label3D.new()
+var objective_panel := PanelContainer.new()
+var objective_step_label := Label.new()
+var objective_title_label := Label.new()
+var objective_distance_label := Label.new()
+var objective_hint_label := Label.new()
+var movement_label := Label.new()
+var story_panel := PanelContainer.new()
+var story_label := Label.new()
+var story_timer: float = 0.0
 var timeline: int = 0
 var stage: int = 0
 var elapsed: float = 0.0
@@ -79,6 +102,7 @@ func _ready() -> void:
 	switch_world(0)
 	_reset_movement_history()
 	update_target()
+	_show_story(STORY_BEATS[0], 8.0)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _build_environment() -> void:
@@ -148,10 +172,78 @@ func _build_training_targets() -> void:
 func _build_hud() -> void:
 	var canvas := CanvasLayer.new()
 	add_child(canvas)
-	canvas.add_child(hud)
-	hud.position = Vector2(18, 15)
-	hud.add_theme_font_size_override("font_size", 19)
-	hud.add_theme_constant_override("outline_size", 6)
+	objective_panel.anchor_left = 0.5
+	objective_panel.anchor_right = 0.5
+	objective_panel.offset_left = -330
+	objective_panel.offset_right = 330
+	objective_panel.offset_top = 16
+	objective_panel.offset_bottom = 142
+	objective_panel.custom_minimum_size = Vector2(660, 126)
+	_style_panel(objective_panel, Color("#53dfff"))
+	canvas.add_child(objective_panel)
+	var objective_stack := VBoxContainer.new()
+	objective_stack.add_theme_constant_override("separation", 3)
+	objective_panel.add_child(objective_stack)
+	objective_step_label.add_theme_font_size_override("font_size", 13)
+	objective_step_label.add_theme_color_override("font_color", Color("#9fd9e6"))
+	objective_title_label.add_theme_font_size_override("font_size", 21)
+	objective_title_label.add_theme_color_override("font_color", Color.WHITE)
+	objective_distance_label.add_theme_font_size_override("font_size", 18)
+	objective_hint_label.add_theme_font_size_override("font_size", 15)
+	objective_stack.add_child(objective_step_label)
+	objective_stack.add_child(objective_title_label)
+	objective_stack.add_child(objective_distance_label)
+	objective_stack.add_child(objective_hint_label)
+
+	story_panel.anchor_left = 0.5
+	story_panel.anchor_right = 0.5
+	story_panel.anchor_top = 0.30
+	story_panel.anchor_bottom = 0.30
+	story_panel.offset_left = -285
+	story_panel.offset_right = 285
+	story_panel.offset_top = -58
+	story_panel.offset_bottom = 58
+	story_panel.custom_minimum_size = Vector2(570, 116)
+	story_panel.visible = false
+	_style_panel(story_panel, Color("#f1c76b"))
+	canvas.add_child(story_panel)
+	story_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	story_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	story_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	story_label.add_theme_font_size_override("font_size", 18)
+	story_label.add_theme_color_override("font_color", Color("#fff3d6"))
+	story_panel.add_child(story_label)
+
+	var movement_panel := PanelContainer.new()
+	movement_panel.anchor_top = 1.0
+	movement_panel.anchor_bottom = 1.0
+	movement_panel.offset_left = 16
+	movement_panel.offset_right = 284
+	movement_panel.offset_top = -128
+	movement_panel.offset_bottom = -16
+	movement_panel.custom_minimum_size = Vector2(268, 112)
+	_style_panel(movement_panel, Color("#7395c7"))
+	canvas.add_child(movement_panel)
+	movement_label.text = "MOVEMENT\nWASD  Move     Mouse  Look\nShift  Sprint     Space  Jump\nR  Return to checkpoint"
+	movement_label.add_theme_font_size_override("font_size", 14)
+	movement_label.add_theme_color_override("font_color", Color("#e4ecff"))
+	movement_panel.add_child(movement_label)
+
+	var status_panel := PanelContainer.new()
+	status_panel.anchor_left = 1.0
+	status_panel.anchor_right = 1.0
+	status_panel.anchor_top = 1.0
+	status_panel.anchor_bottom = 1.0
+	status_panel.offset_left = -330
+	status_panel.offset_right = -16
+	status_panel.offset_top = -128
+	status_panel.offset_bottom = -16
+	status_panel.custom_minimum_size = Vector2(314, 112)
+	_style_panel(status_panel, Color("#70cdb0"))
+	canvas.add_child(status_panel)
+	hud.add_theme_font_size_override("font_size", 14)
+	hud.add_theme_color_override("font_color", Color("#e3fff6"))
+	status_panel.add_child(hud)
 	_build_ability_bars(canvas)
 	var orb := SphereMesh.new()
 	orb.radius = 0.34
@@ -170,6 +262,18 @@ func _build_hud() -> void:
 	marker.outline_size = 6
 	add_child(marker)
 
+func _style_panel(panel: PanelContainer, accent: Color) -> void:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.025, 0.045, 0.075, 0.92)
+	style.border_color = accent
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(10)
+	style.content_margin_left = 16.0
+	style.content_margin_top = 10.0
+	style.content_margin_right = 16.0
+	style.content_margin_bottom = 10.0
+	panel.add_theme_stylebox_override("panel", style)
+
 func _build_ability_bars(canvas: CanvasLayer) -> void:
 	var rows := VBoxContainer.new()
 	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -180,8 +284,8 @@ func _build_ability_bars(canvas: CanvasLayer) -> void:
 	rows.offset_top = -60.0
 	rows.offset_right = -16.0
 	rows.offset_bottom = -16.0
-	echo_bar = _add_ability_bar(rows, "C · Echo Projection", Color("#DCE6EE"))
-	recall_bar = _add_ability_bar(rows, "V · Rift Recall", Color("#00E5FF"))
+	echo_bar = _add_ability_bar(rows, "C Â· Echo Projection", Color("#DCE6EE"))
+	recall_bar = _add_ability_bar(rows, "V Â· Rift Recall", Color("#00E5FF"))
 
 func _add_ability_bar(rows: VBoxContainer, caption: String, color: Color) -> ProgressBar:
 	var row := HBoxContainer.new()
@@ -249,12 +353,11 @@ func reality_shift() -> void:
 	_show_message("Shifted to %s.%s" % [NAMES[timeline], " +10 Fracture Energy at high instability." if high_instability else ""])
 
 func _find_safe_position(origin: Vector3) -> Vector3:
-	var offsets: Array[Vector3] = [
-		Vector3.ZERO,
-		Vector3(0.75, 0, 0), Vector3(-0.75, 0, 0), Vector3(0, 0, 0.75), Vector3(0, 0, -0.75),
-		Vector3(1.5, 0, 0), Vector3(-1.5, 0, 0), Vector3(0, 0, 1.5), Vector3(0, 0, -1.5),
-		Vector3(2.25, 0, 0), Vector3(-2.25, 0, 0), Vector3(0, 0, 2.25), Vector3(0, 0, -2.25)
-	]
+	var offsets: Array[Vector3] = [Vector3.ZERO]
+	for ring: int in range(1, 9):
+		for direction: int in range(16):
+			var angle: float = TAU * float(direction) / 16.0
+			offsets.append(Vector3(cos(angle), 0.0, sin(angle)) * float(ring) * 0.75)
 	var capsule := CapsuleShape3D.new()
 	capsule.height = 1.8
 	capsule.radius = 0.38
@@ -263,7 +366,18 @@ func _find_safe_position(origin: Vector3) -> Vector3:
 	query.collision_mask = 1
 	query.exclude = [player.get_rid()]
 	for offset: Vector3 in offsets:
-		var candidate: Vector3 = origin + offset
+		var horizontal_candidate: Vector3 = origin + offset
+		var ray := PhysicsRayQueryParameters3D.create(
+			horizontal_candidate + Vector3.UP * 8.0,
+			horizontal_candidate + Vector3.DOWN * 8.0
+		)
+		ray.collision_mask = 1
+		ray.exclude = [player.get_rid()]
+		var floor_hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(ray)
+		if floor_hit.is_empty() or (floor_hit["normal"] as Vector3).y < 0.65:
+			continue
+		var candidate: Vector3 = horizontal_candidate
+		candidate.y = (floor_hit["position"] as Vector3).y
 		query.transform = Transform3D(Basis(), candidate + Vector3(0, 0.91, 0))
 		if get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
 			return candidate
@@ -354,19 +468,31 @@ func update_target() -> void:
 
 func _try_interact() -> void:
 	if stage >= POINTS.size():
+		_show_message("The crossing is complete. Press Enter to replay.")
 		return
 	if timeline != REQUIRED_REALITIES[stage]:
-		_show_message("Shift to %s to continue this objective." % NAMES[REQUIRED_REALITIES[stage]])
+		_show_message("Shift to %s (Q or Shift+Q), then interact with the marker." % NAMES[REQUIRED_REALITIES[stage]])
 		return
 	if player.position.distance_to(POINTS[stage]) >= 6.0:
+		_show_message("Follow the blue marker to the objective before pressing E.")
 		return
+	var completed_stage: int = stage
 	checkpoints[timeline] = player.position + Vector3.UP * 0.2
 	stage += 1
 	update_target()
+	var story_text: String = STORY_COMPLETIONS[completed_stage]
+	if stage < POINTS.size():
+		story_text += "\n\nNEXT: " + STORY_BEATS[stage]
+	_show_story(story_text, 8.0)
 
-func _show_message(text: String) -> void:
+func _show_message(text: String, duration: float = 2.5) -> void:
 	feedback = text
-	feedback_timer = 2.5
+	feedback_timer = duration
+
+func _show_story(text: String, duration: float = 8.0) -> void:
+	story_label.text = text
+	story_timer = duration
+	story_panel.show()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -414,6 +540,9 @@ func _physics_process(dt: float) -> void:
 	shift_cooldown = maxf(0.0, shift_cooldown - dt)
 	burst_cooldown = maxf(0.0, burst_cooldown - dt)
 	feedback_timer = maxf(0.0, feedback_timer - dt)
+	story_timer = maxf(0.0, story_timer - dt)
+	if story_timer <= 0.0:
+		story_panel.hide()
 	quiet_time += dt
 	if quiet_time >= 10.0 and instability > 0.0:
 		decay_timer += dt
@@ -468,7 +597,7 @@ func _record_movement() -> void:
 
 func _try_spawn_echo() -> void:
 	if echo_cooldown > 0.0:
-		_show_message("Your echo isn’t ready yet.")
+		_show_message("Your echo isnâ€™t ready yet.")
 		return
 	if is_instance_valid(echo):
 		_show_message("An echo is already active")
@@ -640,16 +769,32 @@ func _update_ability_bars(has_echo: bool, recall_blocked: bool) -> void:
 func _update_hud() -> void:
 	var shift_text: String = "ready" if shift_cooldown <= 0.0 else "%.1fs" % shift_cooldown
 	var burst_text: String = "ready" if burst_cooldown <= 0.0 else "%.1fs" % burst_cooldown
-	var mechanics_text: String = "Q Shift (%s)   F Burst (%s)   LMB attack (+5 on hit)" % [shift_text, burst_text]
-	var energy_text: String = "Fracture Energy %d / 100     Instability %d / 100" % [int(fracture_energy), int(instability)]
 	if stage < POINTS.size():
 		var distance: float = player.position.distance_to(POINTS[stage])
 		var required_reality: int = REQUIRED_REALITIES[stage]
-		var objective_hint: String = "[E]" if distance < 6.0 and timeline == required_reality else "Shift to %s" % NAMES[required_reality] if timeline != required_reality else "Follow the diamond"
-		marker.text = "◇   %d m   %s" % [roundi(distance), "" if timeline == required_reality else "· %s" % NAMES[required_reality]]
-		hud.text = "%s   /   CANAL CROSSING     %d / 5\n%s   [%s]\n%s\n%s%s" % [NAMES[timeline], stage + 1, TITLES[stage], objective_hint, energy_text, mechanics_text + "   WASD move   Mouse look   Shift sprint   Space jump   R recover   Esc cursor", "\n" + feedback if feedback_timer > 0.0 else ""]
+		var meters: int = roundi(distance)
+		objective_step_label.text = "OBJECTIVE %d / %d     %s" % [stage + 1, POINTS.size(), NAMES[timeline]]
+		objective_title_label.text = TITLES[stage]
+		marker.text = "%d m  |  %s" % [meters, NAMES[required_reality]]
+		marker.modulate = Color("#ffd166") if timeline != required_reality else Color("#61d9ff")
+		if timeline != required_reality:
+			objective_distance_label.text = "SHIFT TO %s  |  %d m TO MARKER" % [NAMES[required_reality], meters]
+			objective_distance_label.add_theme_color_override("font_color", Color("#ffd166"))
+			objective_hint_label.text = "Press Q or Shift+Q to enter the marked reality."
+		elif distance < 6.0:
+			objective_distance_label.text = "OBJECTIVE REACHED  |  PRESS E"
+			objective_distance_label.add_theme_color_override("font_color", Color("#82e6a8"))
+			objective_hint_label.text = "Interact with the marker to continue."
+		else:
+			objective_distance_label.text = "%d m TO MARKER  |  %s" % [meters, NAMES[required_reality]]
+			objective_distance_label.add_theme_color_override("font_color", Color("#61d9ff"))
+			objective_hint_label.text = "Follow the blue marker."
+		objective_panel.show()
+		var mechanics_text: String = "Q / Shift+Q  Reality (%s)\nLMB  Attack fractures (+5 energy)\nF  Burst (%s, costs 40 energy, 4 m)" % [shift_text, burst_text]
+		hud.text = "FRACTURE ENERGY  %d / 100\nINSTABILITY  %d / 100\n%s%s" % [int(fracture_energy), int(instability), mechanics_text, "\n" + feedback if feedback_timer > 0.0 else ""]
 	else:
-		hud.text = "ECHO RECOVERED   /   %d:%02d\n%s\nExplore the city or press Enter to replay.%s" % [int(elapsed) / 60, int(elapsed) % 60, energy_text + "   " + mechanics_text, "\n" + feedback if feedback_timer > 0.0 else ""]
+		objective_panel.hide()
+		hud.text = "CROSSING COMPLETE  %d:%02d\nEcho recovered. The crossing falls quiet for now.\nPress Enter to replay." % [int(elapsed) / 60, int(elapsed) % 60]
 
 func add_promenade_link() -> void:
 	# Join the avenue at y=4.5 to the raised waterfront paving at y=6.

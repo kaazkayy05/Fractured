@@ -50,7 +50,12 @@ func wait_loaded(scene: int, timeout := 900) -> bool:
 
 
 func flush() -> void:
-	## click through dialogue and tutorial cards
+	## click through dialogue and tutorial cards (and get back up if enemies won while the test idled -
+	## the defeat screen pauses the game, which would also stop triggers)
+	if player and player.dead:
+		print("TEST NOTE  player was defeated while idle; reviving")
+		player.revive()
+		hud.hide_overlay()
 	for i in 240:
 		if hud.in_tutorial():
 			hud._close_tutorial()
@@ -78,6 +83,128 @@ func shot(label: String) -> void:
 			img.save_png(a.trim_prefix("--shots=").path_join(label.replace(" ", "_") + ".png"))
 
 
+const SOUNDS := ["sfx_blaster_shot", "sfx_blaster_hit", "sfx_blaster_overheat", "sfx_blaster_ready", "sfx_weapon_switch",
+	"sfx_swing_0", "sfx_swing_1", "sfx_swing_2", "sfx_hit", "sfx_hit_armoured", "sfx_counter", "sfx_guard", "sfx_block",
+	"sfx_hurt", "sfx_death", "sfx_step_0", "sfx_step_1", "sfx_step_2", "sfx_jump", "sfx_land", "sfx_climb",
+	"sfx_enemy_shot", "sfx_drone_death", "sfx_creature_death", "sfx_creature_growl", "sfx_creature_bite", "sfx_elite_dash",
+	"sfx_alert", "sfx_slam", "sfx_explosion", "sfx_shift", "sfx_burst", "sfx_chain", "sfx_echo", "sfx_recall", "sfx_collapse",
+	"sfx_structure", "sfx_crystal_break", "sfx_pickup_energy", "sfx_pickup_health", "sfx_checkpoint", "sfx_gate_open",
+	"sfx_interact", "sfx_ui_open", "sfx_ui_close", "sfx_toast", "sfx_dialogue", "sfx_objective", "sfx_lose", "sfx_win",
+	"music_nova", "music_veyra", "music_combat"]
+
+
+func check_blaster(d: EnemyAI) -> void:
+	## Rift Blaster: unlocked with the field kit, bolts damage enemies, heat builds up and overheats
+	ok(player.has_ability("blaster"), "S1 blaster unlocked by the field kit")
+	var missing := []
+	for s in SOUNDS:
+		if Sound._stream(s) == null:
+			missing.append(s)
+	ok(missing.is_empty(), "all %d sounds load %s" % [SOUNDS.size(), missing])
+	ok(Sound._music_on and (Sound._music["music_nova"] as AudioStreamPlayer).playing, "music is playing")
+	ok(((Sound._music["music_nova"] as AudioStreamPlayer).stream as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_FORWARD,
+		"music loops")
+	player.set_weapon("blaster")
+	ok(player.weapon == "blaster", "S1 switched to the blaster")
+	ok(player.rig.parts.has("Blaster") and (player.rig.parts["Blaster"] as Node3D).visible
+		and not (player.rig.parts["Baton"] as Node3D).visible, "S1 blaster model shown, baton hidden")
+	if not is_instance_valid(d) or not d.alive:
+		return
+	var hp0 := d.hp
+	var bolt := BlasterBolt.new()
+	bolt.shooter = player
+	loc().add_child(bolt)
+	var from := player.global_position + Vector3(0, 1.4, 0)
+	d.global_position = from + player.aim_forward() * 6.0
+	await frames(1)
+	bolt.launch(from, (d.center() - from).normalized() * Blaster.BOLT_SPEED, 40.0)
+	await frames(15)
+	ok(is_instance_valid(d) and d.hp < hp0, "S1 blaster bolt damaged a training drone (%.0f -> %.0f)" % [hp0, d.hp if is_instance_valid(d) else -1.0])
+	var shots := 0
+	for i in 12:
+		player.blaster._cd = 0.0
+		if player.blaster.fire():
+			shots += 1
+	ok(player.blaster.overheated and shots < 12, "S1 blaster overheats after %d rapid shots" % shots)
+	ok(not player.blaster.fire(), "S1 blaster won't fire while overheated")
+	player.blaster.heat = 0.0
+	player.blaster.overheated = false
+	player.set_weapon("baton")
+	await frames(30)
+
+
+func check_city_edges() -> void:
+	## Nova's raised decks: railings exist, a player who ends up on the ground below can climb a deck edge,
+	## and is put back on the walkway automatically if they stay down there.
+	await flush()
+	if player.dead:       # the promenade drones may have won while the test idled; just get back up
+		player.revive()
+		hud.hide_overlay()
+	ok(not get_tree().paused, "S3 not paused before the edge checks")
+	var cs = loc()
+	ok(cs.rail_count > 40, "S3 Nova deck railings built (%d)" % cs.rail_count)
+	await reality(NOVA)
+	var spot := Vector2i(-1, -1)
+	var dir := Vector2i.ZERO
+	var fr := Vector2i(int(cs.FRACTURE.x - cs.SCAN_MIN.x), int(cs.FRACTURE.z - cs.SCAN_MIN.y))
+	var best := INF
+	for c: Vector2i in cs.heights:
+		var h: float = cs.heights[c]
+		if h > 2.6:
+			continue
+		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var hn: float = cs._cell_h(c + d)
+			if hn > 3.4 and hn < 6.2 and cs._cell_h(c - d) < 2.6 and cs._cell_h(c - d * 2) < 2.6:
+				var dist := Vector2(c - fr).length()
+				if dist < best:
+					best = dist
+					spot = c
+					dir = d
+	ok(spot.x >= 0, "S3 found a deck edge above the ground near the fracture (%s)" % spot)
+	if spot.x < 0:
+		return
+	var p := Vector3(cs.SCAN_MIN.x + spot.x + 0.5 - dir.x * 0.3, 2.3, cs.SCAN_MIN.y + spot.y + 0.5 - dir.y * 0.3)
+	player.teleport(p, atan2(-dir.x, -dir.y))
+	await frames(20)
+	var ledge: Vector3 = player._find_ledge(Vector3(dir.x, 0, dir.y))
+	ok(ledge != Vector3.INF, "S3 player on the ground can climb the deck edge (ledge %s, player %s, deck %.1f)" % [ledge, player.global_position, cs._cell_h(spot + dir)])
+	await shot("S3 nova ground under deck")
+	await frames(150)
+	ok(player.global_position.y > 3.4, "S3 player left on Nova ground is returned to the walkway (y=%.1f)" % player.global_position.y)
+	player.teleport(cs.FRACTURE + Vector3(0, 0.8, 4))
+	await frames(40)
+	await shot("S3 nova deck fracture")
+	await reality(VEYRA)
+	await frames(10)
+	await shot("S3 veyra fracture")
+	# Veyra: standing on the ground UNDER a raised deck (the "under the map" view) puts you back on top
+	ok(cs.rail_count_v > 20, "S3 Veyra deck railings built (%d)" % cs.rail_count_v)
+	var under := Vector3.INF
+	var bestv := INF
+	for c: Vector2i in cs.heights_v:
+		var h: float = cs.heights_v[c]
+		if h < 4.0 or h > 7.0:
+			continue
+		var p2 := Vector3(cs.SCAN_MIN.x + c.x + 0.5, 0, cs.SCAN_MIN.y + c.y + 0.5)
+		var dist := p2.distance_to(Vector3(cs.FRACTURE.x, 0, cs.FRACTURE.z))
+		if dist >= bestv:
+			continue
+		var space := player.get_world_3d().direct_space_state
+		var q := PhysicsRayQueryParameters3D.create(Vector3(p2.x, h - 0.3, p2.z), Vector3(p2.x, 0, p2.z))
+		var g := space.intersect_ray(q)
+		if g and (g.position as Vector3).y < 2.6 and h - (g.position as Vector3).y > 2.5:
+			bestv = dist
+			under = g.position
+	ok(under != Vector3.INF, "S3 found ground under a Veyra deck (%s)" % under)
+	if under != Vector3.INF:
+		player.teleport(under + Vector3(0, 0.2, 0))
+		await frames(12)
+		var y_under := player.global_position.y
+		await frames(90)
+		ok(y_under < 3.0 and player.global_position.y > 3.4,
+			"S3 player under a Veyra deck is put back on top (%.1f -> %.1f)" % [y_under, player.global_position.y])
+
+
 func goto(pos: Vector3, label: String) -> void:
 	player.teleport(pos + Vector3(0, 0.3, 0))
 	await settle(label)
@@ -103,7 +230,9 @@ func use_at(it: Interactable, label: String) -> void:
 	var st := player.reality_shift
 	for off in [Vector3(0, 0, -1.4), Vector3(0, 0, 1.4), Vector3(1.4, 0, 0), Vector3(-1.4, 0, 0), Vector3(0, 0, -2.0), Vector3(0, 0, 2.0)]:
 		var c: Vector3 = it.global_position + off
-		if st.find_safe_position(c) == c:
+		var down := PhysicsRayQueryParameters3D.create(c + Vector3(0, 1.0, 0), c - Vector3(0, 2.0, 0), 1)
+		var has_floor := not player.get_world_3d().direct_space_state.intersect_ray(down).is_empty()
+		if has_floor and st.find_safe_position(c) == c:
 			best = c
 			break
 	player.teleport(best + Vector3(0, 0.3, 0))
@@ -167,6 +296,10 @@ func _run() -> void:
 	await frames(10)
 	await flush()        # the drill's dialogue pauses the game
 	await settle("S1 calibration hall entry")
+	for i in 5:          # the drill's intercom line + tutorial card come before the drones
+		if enemy_count() >= 3:
+			break
+		await flush()
 	ok(enemy_count() == 3, "S1 calibration drill spawned 3 training drones (%d)" % enemy_count())
 	await shot("S1 drill")
 	var d := get_tree().get_nodes_in_group("enemy")[0] as EnemyAI
@@ -174,6 +307,7 @@ func _run() -> void:
 	d.global_position = player.global_position + player.aim_forward() * 1.5 + Vector3(0, 1.2, 0)
 	player.combat.attack()
 	ok(d.hp < hp0, "S1 melee hit damaged a training drone (%.0f -> %.0f)" % [hp0, d.hp])
+	await check_blaster(d)
 	await goto(Palette.bl(0, -40, 0), "S1 calibration hall south")
 	await goto(Palette.bl(-12, -26, 0), "S1 calibration hall NW")
 	await kill_all()
@@ -246,6 +380,7 @@ func _run() -> void:
 	await flush()
 	ok(player.has_ability("echo"), "S3 echo unlocked")
 	var cs := CityStreetsPos
+	await check_city_edges()
 	player.teleport(cs.FRACTURE + Vector3(0, 0.8, 14))
 	await frames(10)
 	await flush()
@@ -364,6 +499,7 @@ func _run() -> void:
 	ok(InstabilityManager.rise_per_sec > 0.0, "S6 instability rising")
 	ok(enemy_count() == 5, "S6 R1 wave incl. elite (%d)" % enemy_count())
 	await kill_all()
+	await flush()
 	await goto(Palette.bl(10, -3, 0), "S6 R1 east door")
 	await goto(Palette.bl(15, -3, 0), "S6 link A entry")
 	await frames(10)

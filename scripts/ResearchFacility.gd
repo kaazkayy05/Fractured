@@ -105,10 +105,11 @@ func _talk_voss(_i: Interactable) -> void:
 
 
 func _take_kit(_i: Interactable) -> void:
-	player.unlock(["combat", "guard"])
+	player.unlock(["combat", "guard", "blaster"])
 	step_done(1)
 	objective("Run the calibration drill in the hall: defeat 3 training drones.", Palette.bl(0, -30, 0), "Calibration hall")
 	hud.tutorial("Combat", "Click [Left Mouse] to strike with your baton. Up to three clicks in a row make a combo; the third hit is the strongest.\n\nEnemies show a health bar. Damage numbers pop out of every hit. Landing hits also charges your Fracture Energy (the violet bar).")
+	hud.tutorial("Rift Blaster", "Your kit also has a Rift Blaster sidearm. Press [2] (or Tab / mouse wheel) to draw it and [1] to go back to the baton.\n\nHold [Left Mouse] to fire at the crosshair. Every shot builds HEAT (the cyan bar). Let go and it vents; max it out and the blaster OVERHEATS and locks until it's cool.\n\nThe blaster is great for drones out of reach. The baton hits harder up close and charges Fracture Energy faster.")
 	trigger(Palette.bl(0, -24, 0), 3.5, _start_drill)
 
 
@@ -170,6 +171,7 @@ func _on_console(it: Interactable) -> void:
 
 
 func _explosion() -> void:
+	Sound.play("sfx_explosion", null, 3.0)
 	hud.flash(Palette.VIOLET, 1.2)
 	FX.sphere(self, Vector3(0, 2, 0), 18.0, Palette.VIOLET, 1.0)
 	player.control_enabled = false

@@ -117,6 +117,7 @@ func project() -> void:
 	echo_reality = RealityManager.active
 	time_left = LIFETIME
 	cooldown_left = COOLDOWN
+	Sound.play("sfx_echo")
 	player.toast("Echo projected: it replays your last 8 seconds. [V] Rift Recall.", 2.0)
 
 
@@ -150,6 +151,7 @@ func recall() -> void:
 		player.toast("Rift Recall destination is blocked.", 1.5)
 		return
 	FX.sphere(player.get_parent(), player.global_position + Vector3(0, 1, 0), 1.2, Palette.CYAN, 0.25)
+	Sound.play("sfx_recall")
 	player.teleport(dest)
 	player.fracture.add(-RECALL_COST)
 	recall_cooldown = RECALL_COOLDOWN

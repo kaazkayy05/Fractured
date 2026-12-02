@@ -40,6 +40,11 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--scene="):
 			start = clampi(int(a.trim_prefix("--scene=")), 1, 8)
+	if OS.has_feature("web"):
+		# web build: index.html?scene=3 jumps straight to a chapter
+		var q = JavaScriptBridge.eval("new URLSearchParams(window.location.search).get('scene') || ''", true)
+		if str(q).is_valid_int():
+			start = clampi(int(str(q)), 1, 8)
 	if start == 1:
 		hud.show_title()
 		await hud.title_dismissed
@@ -83,6 +88,7 @@ func go_to(n: int) -> void:
 	location.completed.connect(_on_location_completed.bind(location))
 	location.checkpoint_reached.connect(func(s): checkpoint_scene = s)
 	await location.start(n)
+	Sound.music_on()
 	hud.toast("", 0.0)
 	_loading = false
 	await hud.fade_in(0.6)

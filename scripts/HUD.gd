@@ -40,6 +40,9 @@ var _hp: ProgressBar
 var _en: ProgressBar
 var _inst: ProgressBar
 var _inst_label: Label
+var _heat: ProgressBar
+var _heat_label: Label
+var _heat_fill: StyleBoxFlat
 var _reality: Label
 var _cooldowns: Label
 var _objective: Label
@@ -75,12 +78,16 @@ func _ready() -> void:
 	add_child(_root)
 
 	var bars := VBoxContainer.new()
-	_place(bars, 0, 0, 20, 14, 300, 120)
+	_place(bars, 0, 0, 20, 14, 300, 160)
 	_root.add_child(bars)
 	_hp = _bar(bars, "HEALTH", Color(0.85, 0.25, 0.25))
 	_en = _bar(bars, "FRACTURE ENERGY", Palette.VIOLET)
 	_inst_label = Label.new()
 	_inst = _bar(bars, "INSTABILITY", Palette.AMBER, _inst_label)
+	_heat_label = Label.new()
+	_heat = _bar(bars, "BLASTER HEAT", Palette.CYAN, _heat_label)
+	_heat_label.visible = false
+	_heat.visible = false
 
 	_reality = _label(_root, 30, Palette.CYAN)
 	_place(_reality, 1, 0, -340, 14, 320, 40)
@@ -108,7 +115,7 @@ func _ready() -> void:
 	_root.add_child(_waypoint)
 
 	_steps_panel = PanelContainer.new()
-	_place(_steps_panel, 0, 0, 16, 136, 330, 10)
+	_place(_steps_panel, 0, 0, 16, 178, 330, 10)
 	_steps_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.03, 0.05, 0.08, 0.55), Color(0, 0, 0, 0)))
 	_steps_label = _label(_steps_panel, 15, Color(0.92, 0.95, 1.0))
 	_steps_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -356,9 +363,23 @@ func _process(delta: float) -> void:
 	_en.value = player.fracture.energy
 	_inst.value = InstabilityManager.value
 	_inst_label.text = "INSTABILITY" + ("  —  CRITICAL LIMIT ACTIVE" if InstabilityManager.critical_enabled else "")
+	var has_blaster := player.has_ability("blaster")
+	_heat.visible = has_blaster
+	_heat_label.visible = has_blaster
+	if has_blaster:
+		var b := player.blaster
+		_heat.value = b.heat
+		if _heat_fill == null:
+			_heat_fill = _heat.get_theme_stylebox("fill") as StyleBoxFlat
+		var hot := b.overheated or b.heat > 75.0
+		_heat_fill.bg_color = Palette.AMBER if hot else Palette.CYAN
+		_heat_label.text = "BLASTER HEAT" + ("  —  OVERHEATED, VENTING" if b.overheated else "")
+		_heat_label.add_theme_color_override("font_color", (Palette.AMBER if hot else Palette.CYAN).lightened(0.3))
 	_reality.text = RealityManager.reality_name()
 	_reality.add_theme_color_override("font_color", Palette.VIOLET.lightened(0.3) if RealityManager.merged else (Palette.CYAN if RealityManager.is_nova() else Palette.FOREST.lightened(0.45)))
 	var cd: Array[String] = []
+	if has_blaster:
+		cd.append("WEAPON: " + ("[ BLASTER ]  baton [1]" if player.weapon == "blaster" else "[ BATON ]  blaster [2]"))
 	if player.has_ability("shift"):
 		cd.append("Shift [Q] " + ("ready" if player.reality_shift.cooldown_left <= 0 else "%.1fs" % player.reality_shift.cooldown_left) + (" (locked)" if player.reality_shift.locked else ""))
 	if player.has_ability("burst"):
@@ -377,8 +398,12 @@ func _process(delta: float) -> void:
 		c.append("Q  Reality Shift")
 	if player.has_ability("burst"):
 		c.append("F  Fracture Burst (40 energy, 4 m)")
-	if player.has_ability("combat"):
+	if has_blaster and player.weapon == "blaster":
+		c.append("LMB (hold)  Fire blaster · RMB  Guard · 1 / 2 / Tab / wheel  Switch weapon")
+	elif player.has_ability("combat"):
 		c.append("LMB  Attack combo · RMB  Guard (tap just before a hit = Counter)")
+		if has_blaster:
+			c.append("1 / 2 / Tab / wheel  Switch baton / blaster")
 	if player.has_ability("echo"):
 		c.append("C  Echo Projection · V  Rift Recall")
 	if player.has_ability("structure"):
@@ -387,14 +412,23 @@ func _process(delta: float) -> void:
 		c.append("E  Interact")
 	if player.has_ability("chain"):
 		c.append("G  Chain Reaction (6 m)")
+	c.append("M  Sound " + ("off" if Sound.muted else "on"))
 	_controls.text = "\n".join(c)
 
 
 # ---------------------------------------------------------------- api
 
 func set_objective(text: String) -> void:
+	if text != objective_text and text != "" and objective_text != "":
+		Sound.play("sfx_objective", null, -6.0, 0.0, 300)
 	_objective.text = text
 	objective_text = text
+
+
+func set_weapon(_w: String) -> void:
+	## the weapon line in the cooldown list reads player.weapon every frame; this just pings the crosshair
+	_cross_t = 0.15
+	_cross.text = "o" if _w == "blaster" else "+"
 
 
 func set_steps(title: String, items: Array) -> void:
@@ -481,11 +515,13 @@ func _next_tutorial() -> void:
 	_tut_body.text = t[1]
 	_tut_cb = t[2]
 	_tut_panel.visible = true
+	Sound.play("sfx_ui_open")
 	get_tree().paused = true
 
 
 func _close_tutorial() -> void:
 	_tut_panel.visible = false
+	Sound.play("sfx_ui_close")
 	get_tree().paused = _dlg_panel.visible
 	if player:
 		player.interact_block_until = Time.get_ticks_msec() + 250
@@ -512,12 +548,13 @@ func hurt(amount: float) -> void:
 
 
 func toggle_pause() -> void:
+	Sound.play("sfx_ui_close" if _pause_panel.visible else "sfx_ui_open")
 	if _pause_panel.visible:
 		_pause_panel.visible = false
 		get_tree().paused = false
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	else:
-		_pause_info.text = "CURRENT OBJECTIVE\n%s\n\n%s\n\nCONTROLS\n%s\n\nTIPS\n· Drones are armoured in Nova; creatures are armoured in Veyra. Grey damage numbers = armoured. Shift [Q] to make them weak (gold numbers).\n· Guard [RMB] just before a hit lands for a Perfect Counter; your next strike deals 2.5x damage.\n· Health regenerates after a few seconds out of combat. Cyan cubes heal; violet crystals give Fracture Energy.\n· Follow the diamond waypoint marker to your objective." % [objective_text, steps_text, _controls.text]
+		_pause_info.text = "CURRENT OBJECTIVE\n%s\n\n%s\n\nCONTROLS\n%s\n\nTIPS\n· Drones are armoured in Nova; creatures are armoured in Veyra. Grey damage numbers = armoured. Shift [Q] to make them weak (gold numbers).\n· Guard [RMB] just before a hit lands for a Perfect Counter; your next strike deals 2.5x damage.\n· The blaster [2] hits at range but overheats if you hold the trigger too long; the baton [1] charges Fracture Energy faster.\n· Health regenerates after a few seconds out of combat. Cyan cubes heal; violet crystals give Fracture Energy.\n· Follow the diamond waypoint marker to your objective." % [objective_text, steps_text, _controls.text]
 		_pause_panel.visible = true
 		get_tree().paused = true
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -535,6 +572,8 @@ func set_prompt(text: String, hold := -1.0) -> void:
 
 
 func toast(text: String, time := 3.0) -> void:
+	if text != _toast.text or _toast_t <= 0.0:
+		Sound.play("sfx_checkpoint" if text.begins_with("Checkpoint") else "sfx_toast", null, -4.0, 0.0, 200)
 	_toast.text = text
 	_toast_t = time
 
@@ -590,6 +629,7 @@ func _show_line() -> void:
 			col = Palette.AMBER
 	_dlg_name.add_theme_color_override("font_color", col)
 	_dlg_text.text = l[1]
+	Sound.play("sfx_dialogue", null, -2.0, 0.05, 0)
 
 
 func _advance() -> void:
@@ -617,7 +657,8 @@ func show_title() -> void:
 		+ "HOW TO PLAY\nFollow the objective at the top of the screen and the diamond waypoint marker.\n" \
 		+ "Your chapter checklist is on the left. New abilities are explained as you unlock them.\n" \
 		+ "Fight with [LMB], guard with [RMB], and shift between the two realities with [Q] (from chapter 2).\n" \
-		+ "Esc opens the pause menu (controls, tips, respawn).\n\n" \
+		+ "Switch between your baton [1] and Rift Blaster [2] once you have your field kit.\n" \
+		+ "Esc opens the pause menu (controls, tips, respawn). [M] mutes the sound.\n\n" \
 		+ "[Enter] or [Click] to begin\n\n\nCredits (gameplay owners): Research Facility (Hali) · City Streets (Kayla) · Transit Station (Megan) · Central Reactor (Zion)\n" \
 		+ "F9 skips to the next scene (testing)"
 	get_tree().paused = true
@@ -630,6 +671,7 @@ func show_lose(reason: String, can_respawn := true) -> void:
 	_tut_panel.visible = false
 	_tut_queue.clear()
 	_dlg_panel.visible = false
+	Sound.play("sfx_lose")
 	if can_respawn:
 		_overlay_text.text = "YOU WERE DEFEATED\n\n%s\n\n[R] or [Enter] respawn at the last checkpoint\n[Backspace] restart the whole chapter" % reason
 	else:
@@ -640,6 +682,7 @@ func show_lose(reason: String, can_respawn := true) -> void:
 
 func show_credits() -> void:
 	_overlay_mode = "credits"
+	Sound.play("sfx_win")
 	_overlay.visible = true
 	_overlay_text.text = ""
 	_credits.visible = true
@@ -660,6 +703,9 @@ func hide_overlay() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if event.is_action_pressed("mute"):
+		toast("Sound off. [M] to turn it back on." if Sound.toggle_mute() else "Sound on.", 1.5)
+		return
 	if _overlay_mode == "title":
 		if event.is_action_pressed("advance") or (event is InputEventMouseButton and event.pressed):
 			get_viewport().set_input_as_handled()

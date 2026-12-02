@@ -19,6 +19,7 @@ config/icon="res://icon.svg"
 
 RealityManager="*res://scripts/RealityManager.gd"
 InstabilityManager="*res://scripts/InstabilityManager.gd"
+Sound="*res://scripts/Sound.gd"
 
 [display]
 

@@ -310,6 +310,7 @@ func _alert() -> void:
 	if state == State.CHASE:
 		return
 	state = State.CHASE
+	Sound.play("sfx_creature_growl" if kind == Kind.CREATURE else "sfx_alert", center(), -6.0, 0.1, 250)
 	if _bar:
 		_bar.visible = true
 	for e in get_tree().get_nodes_in_group("enemy"):
@@ -379,6 +380,7 @@ func _elite_ai(delta: float, target: Node3D, aim: Vector3, dist: float, flat: Ve
 		if dist < 7.0 and attack_cd <= 0.0:
 			_windup = 0.55
 			attack_cd = 2.4
+			Sound.play("sfx_elite_dash", center())
 			FX.ring(get_parent(), global_position - Vector3(0, 1.0, 0), 1.4, Palette.AMBER, 0.5)
 	else:
 		_strafe_t -= delta
@@ -428,11 +430,13 @@ func _creature_ai(delta: float, target: Node3D, dist: float, flat: Vector3, aggr
 			_lunge_hit = false
 			velocity.y = 4.0
 			rig.snap()
+			Sound.play("sfx_creature_bite", center())
 		return Vector3.ZERO
 	if dist < 5.0 and attack_cd <= 0.0:
 		_windup = 0.45
 		_lunge_dir = flat.normalized()
 		attack_cd = 2.2
+		Sound.play("sfx_creature_growl", center(), -2.0, 0.12, 150)
 		rig.flash(Palette.AMBER, 0.45)
 		return Vector3.ZERO
 	return dir * 6.5 * aggression if dist > 1.7 else Vector3.ZERO
@@ -467,12 +471,10 @@ func _update_look() -> void:
 			c = Color.WHITE
 		(_eye.material_override as StandardMaterial3D).albedo_color = c
 		(_eye.material_override as StandardMaterial3D).emission = c
-
 		if readable_nova_shots:
 			var winding_up := _shot_windup > 0.0
 			_eye.scale = Vector3.ONE * (1.5 if winding_up else 1.0)
 			(_eye.material_override as StandardMaterial3D).emission_energy_multiplier = 8.0 if winding_up else 3.0
-
 	if _shield_mesh:
 		_shield_mesh.visible = shield
 	if _bar:
@@ -496,6 +498,7 @@ func _fire(at: Vector3, dmg: float, speed: float) -> void:
 	var from := center()
 	p.global_position = from + (at - from).normalized() * (radius + 0.3)
 	p.velocity = (at - p.global_position).normalized() * speed
+	Sound.play("sfx_enemy_shot", from, -3.0, 0.1, 20)
 
 
 func _slam(at: Vector3) -> void:
@@ -511,6 +514,7 @@ func _slam(at: Vector3) -> void:
 	ring.queue_free()
 	if not alive or _slam_cancel:
 		return
+	Sound.play("sfx_slam", at, 2.0)
 	FX.sphere(get_parent(), at, 3.0, Palette.AMBER, 0.3)
 	var p := get_tree().get_first_node_in_group("player") as Player
 	if p and p.global_position.distance_to(at) < 3.0:
@@ -547,6 +551,7 @@ func take_damage(amount: float, piercing := false, _source: Node = null, p_stun 
 			p.toast("The guardian is shielded. Activate a convergence node to break it.")
 		FX.sphere(get_parent(), center(), 2.6, Palette.CYAN, 0.15)
 		FX.number(get_parent(), center() + Vector3(0, 1.0, 0), 0, Palette.CYAN)
+		Sound.play("sfx_hit_armoured", center(), -2.0)
 		return
 	var weak := false
 	if not piercing and stun_left <= 0.0 and armoured():
@@ -562,6 +567,7 @@ func take_damage(amount: float, piercing := false, _source: Node = null, p_stun 
 		rig.flash(Color.WHITE, 0.12)
 	var col := Color(1, 0.9, 0.4) if weak else (Color(0.75, 0.8, 0.85) if armoured() and not piercing else Color(1, 1, 1))
 	FX.number(get_parent(), center() + Vector3(0, 0.6, 0), amount, col, piercing)
+	Sound.play("sfx_hit_armoured" if armoured() and not piercing else "sfx_hit", center(), -1.0, 0.1, 25)
 	_alert()
 	if p_stun > 0.0:
 		stun(p_stun)
@@ -607,6 +613,8 @@ func _die() -> void:
 		get_parent().add_child(hk)
 		hk.global_position = drop_at + Vector3(0.8, 0, 0.4)
 	died.emit(self)
+	Sound.play("sfx_creature_death" if kind == Kind.CREATURE else ("sfx_explosion" if kind == Kind.GUARDIAN else "sfx_drone_death"),
+		center(), 0.0, 0.1, 0)
 	FX.sphere(get_parent(), center(), radius * 3.0, Palette.AMBER, 0.35)
 	if _bar:
 		_bar.visible = false

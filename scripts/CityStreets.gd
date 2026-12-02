@@ -45,6 +45,13 @@ func start(n: int) -> void:
 	_promenade_link()
 	await get_tree().physics_frame
 	await get_tree().physics_frame
+	if not merged and nova != null:
+		await _build_rails()
+		_scatter_nova()
+	if veyra != null:
+		heights_v = await _scan(VEYRA)
+		rail_count_v = _make_rails(heights_v, VEYRA)
+		await _scatter_veyra()
 	if merged:
 		_scene8()
 	else:
@@ -63,6 +70,285 @@ func _promenade_link() -> void:
 	bs.size = Vector3(8.5, 0.3, 4.0)
 	cs.shape = bs
 	link.add_child(cs)
+
+
+## Nova's city route runs on raised decks (4.5-6 m) over a ground plane at 2 m. Scan the decks and put railings
+## (with collision) along every edge that drops to the ground, so the player can't walk off them.
+const SCAN_MIN := Vector2(-186, 204)
+const SCAN_MAX := Vector2(-44, 386)
+var heights := {}             # Vector2i -> deck height (Nova)
+var heights_v := {}           # Vector2i -> top surface height (Veyra)
+var _under_t := 0.0
+var rail_count := 0
+var rail_count_v := 0
+var _low_t := 0.0
+
+
+func _cell_h(c: Vector2i) -> float:
+	return heights.get(c, -INF)
+
+
+func _scan(r: int) -> Dictionary:
+	## top walkable surface height on a 1 m grid over the playable city, in reality r
+	RealityManager.set_reality(r)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var out := {}
+	var space := get_world_3d().direct_space_state
+	var nx := int(SCAN_MAX.x - SCAN_MIN.x)
+	var nz := int(SCAN_MAX.y - SCAN_MIN.y)
+	for i in nx:
+		for j in nz:
+			var x := SCAN_MIN.x + i + 0.5
+			var z := SCAN_MIN.y + j + 0.5
+			var q := PhysicsRayQueryParameters3D.create(Vector3(x, 10.0, z), Vector3(x, 0.0, z), 1)
+			var h := space.intersect_ray(q)
+			if h and (h.normal as Vector3).y > 0.7:
+				out[Vector2i(i, j)] = (h.position as Vector3).y
+	return out
+
+
+func _build_rails() -> void:
+	heights = await _scan(NOVA)
+	rail_count = _make_rails(heights, NOVA)
+
+
+func _make_rails(grid: Dictionary, r: int) -> int:
+	## Railings along every deck edge that drops to the ground. In Veyra the crossing route itself steps down
+	## off the fracture deck onto the avenue, so edges near the route stay open there.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var body := StaticBody3D.new()
+	var count := 0
+	var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	for c in grid:
+		var hc: float = grid[c]
+		if hc < 3.4 or hc > 9.0:
+			continue
+		for d in dirs:
+			var n1: float = grid.get(c + d, -INF)
+			var n2: float = grid.get(c + d * 2, -INF)
+			if n1 < 3.0 and n2 < 3.0:       # a real drop (2 cells wide), not a seam between deck pieces
+				var centre := Vector3(SCAN_MIN.x + c.x + 0.5 + d.x * 0.45, hc, SCAN_MIN.y + c.y + 0.5 + d.y * 0.45)
+				if r == VEYRA and _route_dist(centre) < 6.0:
+					continue
+				var along := Vector3(absf(d.y), 0, absf(d.x))       # rail runs perpendicular to d
+				_rail_piece(st, centre, along)
+				var cs := CollisionShape3D.new()
+				var bs := BoxShape3D.new()
+				bs.size = Vector3(1.02, 1.6, 0.12) if along.x > 0.5 else Vector3(0.12, 1.6, 1.02)
+				cs.shape = bs
+				cs.position = centre + Vector3(0, 0.8, 0)
+				body.add_child(cs)
+				count += 1
+	var layer := Node3D.new()
+	add_child(layer)
+	if count > 0:
+		var mi := MeshInstance3D.new()
+		mi.mesh = st.commit()
+		var m := StandardMaterial3D.new()
+		if r == NOVA:
+			m.albedo_color = Palette.SILVER.darkened(0.1)
+			m.metallic = 0.5
+			m.roughness = 0.35
+			m.emission_enabled = true
+			m.emission = Palette.CYAN * 0.15
+		else:                                   # Veyra: weathered wood with a mossy tint
+			m.albedo_color = Color("#6b4f33")
+			m.roughness = 0.9
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mi.material_override = m
+		layer.add_child(mi)
+		layer.add_child(body)
+	RealityManager.register_layer(layer, r)
+	print("CITY rails (%s): %d segments" % ["nova" if r == NOVA else "veyra", count])
+	return count
+
+
+## Street detail from the W5 prop kit, scattered (deterministically) on flat ground near the crossing route
+## but never on the walking line itself.
+const ROUTE := [Vector3(-78, 6, 352), Vector3(-91, 5, 352), Vector3(-104, 4.5, 300), Vector3(-104, 4.5, 251.42),
+	Vector3(-120, 5.5, 251.42), Vector3(-135.5, 6, 251.42), Vector3(-161.28, 6, 229.42)]
+const NOVA_KINDS := [["Lamp", 3], ["Tree", 3], ["Bench", 2], ["Bollard", 2], ["Rubble", 2], ["Sign", 1],
+	["Vending", 1], ["CrateStack", 1]]
+const VEYRA_KINDS := [["Tree", 4], ["Bollard", 3], ["Vending", 2], ["Bench", 2], ["Rubble", 2], ["Sign", 1],
+	["Crystal", 1]]
+const NO_COLLIDE := ["Bollard", "Rubble", "Crystal"]
+
+
+func _route_dist(p: Vector3) -> float:
+	var q := Vector2(p.x, p.z)
+	var best := INF
+	for i in ROUTE.size() - 1:
+		var a := Vector2(ROUTE[i].x, ROUTE[i].z)
+		var b := Vector2(ROUTE[i + 1].x, ROUTE[i + 1].z)
+		best = minf(best, q.distance_to(Geometry2D.get_closest_point_to_segment(q, a, b)))
+	return best
+
+
+func _pick(rng: RandomNumberGenerator, table: Array) -> String:
+	var total := 0
+	for e in table:
+		total += int(e[1])
+	var roll := rng.randi_range(0, total - 1)
+	for e in table:
+		roll -= int(e[1])
+		if roll < 0:
+			return e[0]
+	return table[0][0]
+
+
+func _scatter_nova() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3141
+	var n := 0
+	for i in range(2, int(SCAN_MAX.x - SCAN_MIN.x) - 2, 5):
+		for j in range(2, int(SCAN_MAX.y - SCAN_MIN.y) - 2, 5):
+			var c := Vector2i(i + rng.randi_range(-1, 1), j + rng.randi_range(-1, 1))
+			var hc := _cell_h(c)
+			if hc < 3.4 or hc > 9.0:
+				continue
+			var flat := true
+			for dx in range(-2, 3):
+				for dz in range(-2, 3):
+					if absf(_cell_h(c + Vector2i(dx, dz)) - hc) > 0.25:
+						flat = false
+			var p := Vector3(SCAN_MIN.x + c.x + 0.5, hc, SCAN_MIN.y + c.y + 0.5)
+			var d := _route_dist(p)
+			if not flat or d < 3.5 or d > 26.0 or rng.randf() > 0.5:
+				continue
+			var kind := _pick(rng, NOVA_KINDS)
+			prop(kind, p, rng.randi_range(0, 3) * PI * 0.5, NOVA, not NO_COLLIDE.has(kind))
+			n += 1
+	print("CITY detail nova: %d" % n)
+
+
+func _scatter_veyra() -> void:
+	RealityManager.set_reality(VEYRA)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var space := get_world_3d().direct_space_state
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2718
+	var n := 0
+	for i in range(3, int(SCAN_MAX.x - SCAN_MIN.x) - 2, 5):
+		for j in range(3, int(SCAN_MAX.y - SCAN_MIN.y) - 2, 5):
+			var x := SCAN_MIN.x + i + rng.randf_range(-1.2, 1.2)
+			var z := SCAN_MIN.y + j + rng.randf_range(-1.2, 1.2)
+			var h := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(x, 12, z), Vector3(x, 0, z), 1))
+			if not h or (h.normal as Vector3).y < 0.9:
+				continue
+			var p: Vector3 = h.position
+			var flat := true
+			for o in [Vector3(1.5, 0, 0), Vector3(-1.5, 0, 0), Vector3(0, 0, 1.5), Vector3(0, 0, -1.5)]:
+				var hh := space.intersect_ray(PhysicsRayQueryParameters3D.create(p + o + Vector3(0, 2, 0), p + o - Vector3(0, 2, 0), 1))
+				if not hh or absf((hh.position as Vector3).y - p.y) > 0.3:
+					flat = false
+					break
+			var d := _route_dist(p)
+			if not flat or d < 3.5 or d > 26.0 or rng.randf() > 0.5:
+				continue
+			var kind := _pick(rng, VEYRA_KINDS)
+			prop(kind, p, rng.randf() * TAU, VEYRA, not NO_COLLIDE.has(kind))
+			n += 1
+	print("CITY detail veyra: %d" % n)
+
+
+func _rail_piece(st: SurfaceTool, c: Vector3, along: Vector3) -> void:
+	var across := Vector3(along.z, 0, along.x)
+	# post + two bars
+	_box(st, c + Vector3(0, 0.55, 0) - along * 0.45, Vector3(0.08, 1.1, 0.08))
+	_box(st, c + Vector3(0, 1.08, 0), along * 1.0 + across * 0.07 + Vector3(0, 0.06, 0))
+	_box(st, c + Vector3(0, 0.55, 0), along * 1.0 + across * 0.04 + Vector3(0, 0.04, 0))
+
+
+func _box(st: SurfaceTool, c: Vector3, size: Vector3) -> void:
+	var s := Vector3(maxf(size.x, 0.04), maxf(size.y, 0.04), maxf(size.z, 0.04)) * 0.5
+	var v := [Vector3(-1, -1, -1), Vector3(1, -1, -1), Vector3(1, 1, -1), Vector3(-1, 1, -1),
+		Vector3(-1, -1, 1), Vector3(1, -1, 1), Vector3(1, 1, 1), Vector3(-1, 1, 1)]
+	var faces := [[0, 1, 2, 3], [5, 4, 7, 6], [4, 0, 3, 7], [1, 5, 6, 2], [3, 2, 6, 7], [4, 5, 1, 0]]
+	var normals := [Vector3.FORWARD, Vector3.BACK, Vector3.LEFT, Vector3.RIGHT, Vector3.UP, Vector3.DOWN]
+	for fi in faces.size():
+		var p: Array = []
+		for k in faces[fi]:
+			p.append(c + (v[k] as Vector3) * s)
+		st.set_normal(normals[fi])
+		for tri in [[0, 2, 1], [0, 3, 2]]:
+			for t in tri:
+				st.add_vertex(p[t])
+
+
+func _physics_process(delta: float) -> void:
+	super(delta)
+	if player == null or player.dead or (scene_no != 3 and scene_no != 8):
+		return
+	var p := player.global_position
+	var nova_on := RealityManager.active == NOVA and scene_no == 3
+	var grid: Dictionary = heights if nova_on else heights_v
+	if grid.is_empty() or not player.is_on_floor():
+		_low_t = 0.0
+		_under_t = 0.0
+		return
+	# 1) in Nova nothing on the route is at ground level: if you end up down there (and don't climb back),
+	#    you're put back up on the nearest walkway
+	if nova_on and p.y < 3.2:
+		_low_t += delta
+		if _low_t > 1.6:
+			_low_t = 0.0
+			_put_back(grid, "You slipped off the walkway. Back up you go.")
+	else:
+		_low_t = 0.0
+	# 2) either reality: standing underneath a deck / the street surface (the "under the map" view) ->
+	#    back on top of it straight away
+	var cell := Vector2i(int(floor(p.x - SCAN_MIN.x)), int(floor(p.z - SCAN_MIN.y)))
+	var top: float = grid.get(cell, -INF)
+	if top > p.y + 1.6 and top < 9.5 and _overhead(p, top):
+		_under_t += delta
+		if _under_t > 0.5:
+			_under_t = 0.0
+			_put_back(grid, "You slipped under the street. Back up you go.")
+	else:
+		_under_t = 0.0
+
+
+func _overhead(p: Vector3, top: float) -> bool:
+	var q := PhysicsRayQueryParameters3D.create(p + Vector3(0, 1.0, 0), Vector3(p.x, top + 0.3, p.z), 1)
+	q.exclude = [player.get_rid()]
+	return not get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+
+
+func _put_back(grid: Dictionary, msg: String) -> void:
+	var back := _nearest_deck(player.global_position, grid)
+	if back != Vector3.INF:
+		player.teleport(back + Vector3(0, 0.3, 0), player.rotation.y)
+		toast(msg, 2.5)
+
+
+func _nearest_deck(p: Vector3, grid: Dictionary = {}) -> Vector3:
+	## closest walkway cell (not under anything, not at an edge) above the player's feet.
+	## Nova: raised decks only. Veyra: any open surface at least as high as the player.
+	if grid.is_empty():
+		grid = heights
+	var nova_grid := grid == heights
+	var here := Vector2(p.x - SCAN_MIN.x, p.z - SCAN_MIN.y)
+	var best := Vector3.INF
+	var best_d := INF
+	for c: Vector2i in grid:
+		var h: float = grid[c]
+		if h > 9.0 or (nova_grid and h < 3.4) or (not nova_grid and h < p.y + 1.0):
+			continue
+		var d := here.distance_squared_to(Vector2(c) + Vector2(0.5, 0.5))
+		if d >= best_d:
+			continue
+		var inner := true
+		for o in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2), Vector2i(1, 1), Vector2i(-1, -1)]:
+			if absf(float(grid.get(c + o, -INF)) - h) > 0.25:
+				inner = false
+				break
+		if inner:
+			best_d = d
+			best = Vector3(SCAN_MIN.x + c.x + 0.5, h, SCAN_MIN.y + c.y + 0.5)
+	return best
 
 
 func _fallback_city() -> void:

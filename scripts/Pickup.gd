@@ -57,6 +57,7 @@ func _process(delta: float) -> void:
 func _on_body(body: Node) -> void:
 	if body is Player:
 		var p := body as Player
+		Sound.play("sfx_pickup_energy" if energy > 0.0 else "sfx_pickup_health")
 		if energy > 0.0:
 			p.fracture.add(energy)
 			p.toast("+%d Fracture Energy" % int(energy))
