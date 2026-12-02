@@ -471,12 +471,10 @@ func _update_look() -> void:
 			c = Color.WHITE
 		(_eye.material_override as StandardMaterial3D).albedo_color = c
 		(_eye.material_override as StandardMaterial3D).emission = c
-    
-    if readable_nova_shots:
+		if readable_nova_shots:
 			var winding_up := _shot_windup > 0.0
 			_eye.scale = Vector3.ONE * (1.5 if winding_up else 1.0)
 			(_eye.material_override as StandardMaterial3D).emission_energy_multiplier = 8.0 if winding_up else 3.0
-      
 	if _shield_mesh:
 		_shield_mesh.visible = shield
 	if _bar:
@@ -592,7 +590,7 @@ func reset_to_spawn() -> void:
 	state = State.IDLE
 	stun_left = 0.0
 	_windup = 0.0
-  _shot_windup = 0.0
+	_shot_windup = 0.0
 	_shot_recovery = 0.0
 	_lunge_t = 0.0
 	if _bar:
