@@ -48,6 +48,7 @@ func use() -> void:
 		return
 	if one_shot:
 		enabled = false
+	Sound.play("sfx_interact")
 	used.emit(self)
 	if callback.is_valid():
 		callback.call(self)

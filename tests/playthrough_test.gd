@@ -83,6 +83,56 @@ func shot(label: String) -> void:
 			img.save_png(a.trim_prefix("--shots=").path_join(label.replace(" ", "_") + ".png"))
 
 
+const SOUNDS := ["sfx_blaster_shot", "sfx_blaster_hit", "sfx_blaster_overheat", "sfx_blaster_ready", "sfx_weapon_switch",
+	"sfx_swing_0", "sfx_swing_1", "sfx_swing_2", "sfx_hit", "sfx_hit_armoured", "sfx_counter", "sfx_guard", "sfx_block",
+	"sfx_hurt", "sfx_death", "sfx_step_0", "sfx_step_1", "sfx_step_2", "sfx_jump", "sfx_land", "sfx_climb",
+	"sfx_enemy_shot", "sfx_drone_death", "sfx_creature_death", "sfx_creature_growl", "sfx_creature_bite", "sfx_elite_dash",
+	"sfx_alert", "sfx_slam", "sfx_explosion", "sfx_shift", "sfx_burst", "sfx_chain", "sfx_echo", "sfx_recall", "sfx_collapse",
+	"sfx_structure", "sfx_crystal_break", "sfx_pickup_energy", "sfx_pickup_health", "sfx_checkpoint", "sfx_gate_open",
+	"sfx_interact", "sfx_ui_open", "sfx_ui_close", "sfx_toast", "sfx_dialogue", "sfx_objective", "sfx_lose", "sfx_win",
+	"music_nova", "music_veyra", "music_combat"]
+
+
+func check_blaster(d: EnemyAI) -> void:
+	## Rift Blaster: unlocked with the field kit, bolts damage enemies, heat builds up and overheats
+	ok(player.has_ability("blaster"), "S1 blaster unlocked by the field kit")
+	var missing := []
+	for s in SOUNDS:
+		if Sound._stream(s) == null:
+			missing.append(s)
+	ok(missing.is_empty(), "all %d sounds load %s" % [SOUNDS.size(), missing])
+	ok(Sound._music_on and (Sound._music["music_nova"] as AudioStreamPlayer).playing, "music is playing")
+	ok(((Sound._music["music_nova"] as AudioStreamPlayer).stream as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_FORWARD,
+		"music loops")
+	player.set_weapon("blaster")
+	ok(player.weapon == "blaster", "S1 switched to the blaster")
+	ok(player.rig.parts.has("Blaster") and (player.rig.parts["Blaster"] as Node3D).visible
+		and not (player.rig.parts["Baton"] as Node3D).visible, "S1 blaster model shown, baton hidden")
+	if not is_instance_valid(d) or not d.alive:
+		return
+	var hp0 := d.hp
+	var bolt := BlasterBolt.new()
+	bolt.shooter = player
+	loc().add_child(bolt)
+	var from := player.global_position + Vector3(0, 1.4, 0)
+	d.global_position = from + player.aim_forward() * 6.0
+	await frames(1)
+	bolt.launch(from, (d.center() - from).normalized() * Blaster.BOLT_SPEED, 40.0)
+	await frames(15)
+	ok(is_instance_valid(d) and d.hp < hp0, "S1 blaster bolt damaged a training drone (%.0f -> %.0f)" % [hp0, d.hp if is_instance_valid(d) else -1.0])
+	var shots := 0
+	for i in 12:
+		player.blaster._cd = 0.0
+		if player.blaster.fire():
+			shots += 1
+	ok(player.blaster.overheated and shots < 12, "S1 blaster overheats after %d rapid shots" % shots)
+	ok(not player.blaster.fire(), "S1 blaster won't fire while overheated")
+	player.blaster.heat = 0.0
+	player.blaster.overheated = false
+	player.set_weapon("baton")
+	await frames(30)
+
+
 func check_city_edges() -> void:
 	## Nova's raised decks: railings exist, a player who ends up on the ground below can climb a deck edge,
 	## and is put back on the walkway automatically if they stay down there.
@@ -257,6 +307,7 @@ func _run() -> void:
 	d.global_position = player.global_position + player.aim_forward() * 1.5 + Vector3(0, 1.2, 0)
 	player.combat.attack()
 	ok(d.hp < hp0, "S1 melee hit damaged a training drone (%.0f -> %.0f)" % [hp0, d.hp])
+	await check_blaster(d)
 	await goto(Palette.bl(0, -40, 0), "S1 calibration hall south")
 	await goto(Palette.bl(-12, -26, 0), "S1 calibration hall NW")
 	await kill_all()

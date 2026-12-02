@@ -35,7 +35,7 @@ func scene_titles() -> Dictionary:
 ## Abilities are introduced by the scene that teaches them (architecture: location -> mechanic arrows).
 const UNLOCKS := {
 	# Combat + guard are handed out in Scene 1 (field kit in the armory); anyone starting later gets them here.
-	2: ["shift", "burst", "combat", "guard"],  # Research Facility: RealityShift, FractureEnergy (+ Combat basics)
+	2: ["shift", "burst", "combat", "guard", "blaster"],  # Research Facility: RealityShift, FractureEnergy (+ Combat basics)
 	3: ["echo"],                               # City Streets: Combat, DefensiveCounter, Echo / Recall
 	4: ["structure", "chain"],                 # Transit Station: Structure, ChainReaction
 }
@@ -515,6 +515,7 @@ func open_gate(g: StaticBody3D) -> void:
 		return
 	for cs in g.find_children("*", "CollisionShape3D", true, false):
 		cs.set_deferred("disabled", true)
+	Sound.play("sfx_gate_open", g.global_position, 2.0)
 	var tw := g.create_tween()
 	tw.tween_property(g, "scale", Vector3(1, 0.02, 1), 0.6)
 	tw.tween_callback(g.queue_free)

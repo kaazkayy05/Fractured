@@ -101,6 +101,8 @@ func _react(delay: float) -> void:
 			return
 	_refresh()
 	_shake()
+	if not (stability <= 0.0 and not broken):
+		Sound.play("sfx_structure", global_position, -2.0)
 	if stability <= 0.0 and not broken:
 		_break()
 
@@ -125,6 +127,7 @@ func _shake() -> void:
 
 func _break() -> void:
 	broken = true
+	Sound.play("sfx_crystal_break" if burst_only else ("sfx_collapse" if mode == Mode.COLLAPSE else "sfx_gate_open"), global_position)
 	match mode:
 		Mode.COLLAPSE:
 			shape.set_deferred("disabled", true)

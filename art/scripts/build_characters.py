@@ -79,6 +79,17 @@ def build_player():
     # held pointing forward-down: rotate so the baton extends toward -Y
     transform(baton, rot=(-80, 0, 0), loc=(xb, -0.02, hz))
     r.part("Baton", baton, "ArmL_R", (xb, -0.02, hz))
+    # A4 Rift Blaster: compact sidearm held in the right hand, barrel along the forearm (so it points forward
+    # when the arm is raised to aim). Godot shows either the baton or the blaster.
+    hb = hz + 0.04
+    blaster = combine(
+        (taper_box(0.075, 0.12, 0.075, 0.12, 0.2, hb - 0.2, cx=xb, cy=-0.035, bevel=0.012), mi("M_Charcoal")),     # body
+        (taper_box(0.05, 0.05, 0.05, 0.05, 0.16, hb - 0.36, cx=xb, cy=-0.05), mi("M_NovaSilver")),                 # barrel
+        (taper_box(0.062, 0.062, 0.062, 0.062, 0.025, hb - 0.375, cx=xb, cy=-0.05), mi("M_CyanEmissive")),        # muzzle ring
+        (taper_box(0.08, 0.02, 0.08, 0.02, 0.15, hb - 0.18, cx=xb, cy=-0.1), mi("M_CyanEmissive")),               # top cell
+        (taper_box(0.06, 0.13, 0.05, 0.11, 0.06, hb - 0.05, cx=xb, cy=0.07), mi("M_Charcoal")),                    # grip
+        (taper_box(0.08, 0.02, 0.08, 0.02, 0.1, hb - 0.12, cx=xb, cy=0.03), mi("M_AmberWarning")))                 # heat strip
+    r.part("Blaster", blaster, "ArmL_R", (xb, -0.02, hz))
     return r
 
 

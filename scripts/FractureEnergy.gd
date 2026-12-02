@@ -56,6 +56,7 @@ func try_burst() -> bool:
 			if st.apply_damage(BURST_DAMAGE, true):
 				affected += 1
 	InstabilityManager.add(BURST_INSTABILITY)
+	Sound.play("sfx_burst")
 	FX.ring(player.get_parent(), player.global_position + Vector3(0, 0.2, 0), BURST_RADIUS, Palette.VIOLET, 0.45)
 	FX.sphere(player.get_parent(), centre, BURST_RADIUS, Palette.VIOLET, 0.35)
 	player.toast("Fracture Burst hit %d target(s). Instability +15." % affected, 1.5)

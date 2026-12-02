@@ -88,6 +88,7 @@ func go_to(n: int) -> void:
 	location.completed.connect(_on_location_completed.bind(location))
 	location.checkpoint_reached.connect(func(s): checkpoint_scene = s)
 	await location.start(n)
+	Sound.music_on()
 	hud.toast("", 0.0)
 	_loading = false
 	await hud.fade_in(0.6)

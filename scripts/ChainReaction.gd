@@ -50,6 +50,7 @@ func try_pulse() -> bool:
 		for l in st.linked:
 			if not visited.has(l):
 				queue.append(l)
+	Sound.play("sfx_chain")
 	if reactions > 1:
 		InstabilityManager.add(INSTABILITY_PER_EXTRA * (reactions - 1))
 	FX.ring(player.get_parent(), player.global_position + Vector3(0, 0.15, 0), RADIUS, Palette.CYAN, 0.5)

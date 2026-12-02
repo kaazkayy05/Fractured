@@ -42,6 +42,7 @@ func try_shift() -> void:
 		player.toast("Reality Shift recharging: %.1fs" % cooldown_left, 1.0)
 		return
 	in_progress = true
+	Sound.play("sfx_shift")
 	var high := InstabilityManager.value >= HIGH_INSTABILITY
 	var old := RealityManager.active
 	RealityManager.set_reality(1 - old)

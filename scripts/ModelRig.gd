@@ -28,6 +28,9 @@ var _swing_t := 0.0
 var _swing_step := 0
 var _guard := 0.0
 var _guard_target := 0.0
+var _aim := 0.0
+var _aim_target := 0.0
+var _recoil_t := 0.0
 var _slam_t := 0.0
 var _snap_t := 0.0
 var _flash_mat: StandardMaterial3D
@@ -83,6 +86,28 @@ func guard(on: bool) -> void:
 	_guard_target = 1.0 if on else 0.0
 
 
+func aim(on: bool) -> void:
+	_aim_target = 1.0 if on else 0.0
+
+
+func recoil() -> void:
+	_recoil_t = 0.09
+
+
+func set_part_visible(part: String, on: bool) -> void:
+	var n: Node3D = parts.get(part)
+	if n:
+		n.visible = on
+
+
+func part_point(part: String, local: Vector3) -> Vector3:
+	## a point in a part's local frame, in world space (Vector3.INF if the part doesn't exist)
+	var n: Node3D = parts.get(part)
+	if n == null or not n.is_inside_tree():
+		return Vector3.INF
+	return n.global_transform * local
+
+
 func slam() -> void:
 	_slam_t = 1.3
 
@@ -117,6 +142,8 @@ func _process(delta: float) -> void:
 	_slam_t = maxf(0.0, _slam_t - delta)
 	_snap_t = maxf(0.0, _snap_t - delta)
 	_guard = move_toward(_guard, _guard_target, delta * 8.0)
+	_aim = move_toward(_aim, _aim_target, delta * 9.0)
+	_recoil_t = maxf(0.0, _recoil_t - delta)
 	if _flash_t > 0.0:
 		_flash_t -= delta
 		_flash_mat.albedo_color.a = 0.75 * clampf(_flash_t / _flash_len, 0.0, 1.0)
@@ -168,6 +195,11 @@ func _humanoid() -> void:
 		_rot("Torso", 0, 0, 0)
 	else:
 		_rot("Torso", 0, sin(_phase) * 0.06 * _walk, 0)
+	if _aim > 0.0 and _swing_t <= 0.0:
+		# blaster raised to shoulder height, a kick on every shot
+		var kick := (_recoil_t / 0.09) * 0.25
+		arm_r = lerpf(arm_r, -1.5 - kick, _aim)
+		fore_r = lerpf(fore_r, 0.05 + kick * 0.5, _aim)
 	_rot("ArmU_L", arm_l, 0, -0.08 - _guard * 0.3)
 	_rot("ArmU_R", arm_r, 0, 0.08 + _guard * 0.3)
 	_rot("ArmL_L", fore_l)

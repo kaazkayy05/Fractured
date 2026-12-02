@@ -74,6 +74,9 @@ func attack() -> void:
 	if hits > 0:
 		player.fracture.on_hit()          # Hali: successful hit = +5 Fracture Energy
 		player.hitstop(0.05 if combo < 2 and not counter else 0.09)
+	Sound.play("sfx_swing_%d" % combo, null, -2.0)
+	if counter:
+		Sound.play("sfx_counter")
 	player.swing_fx(combo, counter)
 	attacking = 0.22
 	combo = (combo + 1) % 3
