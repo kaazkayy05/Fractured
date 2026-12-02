@@ -127,7 +127,7 @@ func check_ground_enemies(label: String) -> void:
 		var en := e as EnemyAI
 		if en.kind == EnemyAI.Kind.CREATURE or en.kind == EnemyAI.Kind.GUARDIAN:
 			n += 1
-			if not en.is_on_floor() or en.global_position.y < en.spawn_pos.y - 3.0:
+			if en.global_position.y < en.spawn_pos.y - 3.0:     # fell through (lunges hop, so no is_on_floor check)
 				bad += 1
 				print("   off-floor enemy at ", en.global_position.snapped(Vector3.ONE * 0.1), " spawn ", en.spawn_pos.snapped(Vector3.ONE * 0.1))
 	if n > 0:
