@@ -14,6 +14,10 @@ const RECALL_ECHO_LIFETIME := 4.0
 const RECALL_COST := 25.0
 const RECALL_COOLDOWN := 12.0
 
+class VisualFrame:
+	var transforms: Array[Transform3D] = []
+	var visibility := PackedByteArray()
+
 var echo: Node3D
 var echo_reality := 0
 var time_left := 0.0
@@ -23,32 +27,45 @@ var player: Player
 var _time := 0.0
 var _times: Array[float] = []
 var _positions: Array[Vector3] = []
+var _poses: Array[VisualFrame] = []
+var _model_nodes: Array[Node] = []
 var _echo_times: Array[float] = []
 var _echo_positions: Array[Vector3] = []
+var _echo_poses: Array[VisualFrame] = []
+var _echo_model_nodes: Array[Node] = []
 var _echo_start := 0.0
 var _echo_elapsed := 0.0
 var _seg := 0
-var _sample_t := 0.0
 
 
 func _ready() -> void:
 	player = get_parent() as Player
+	_model_nodes = [player.model]
+	_model_nodes.append_array(player.model.find_children("*", "Node3D", true, false))
 	reset_history()
 
 
 func reset_history() -> void:
 	_times.clear()
 	_positions.clear()
+	_poses.clear()
 	_record()
 
 
 func _record() -> void:
 	_times.append(_time)
 	_positions.append(player.global_position if player.is_inside_tree() else Vector3.ZERO)
+	var pose := VisualFrame.new()
+	for node in _model_nodes:
+		var part := node as Node3D
+		pose.transforms.append(part.transform)
+		pose.visibility.append(int(part.visible))
+	_poses.append(pose)
 	var cutoff := _time - REPLAY
 	while _times.size() > 1 and _times[1] <= cutoff:
 		_times.pop_front()
 		_positions.pop_front()
+		_poses.pop_front()
 
 
 func _has_history(seconds: float) -> bool:
@@ -59,10 +76,7 @@ func _physics_process(delta: float) -> void:
 	_time += delta
 	cooldown_left = maxf(0.0, cooldown_left - delta)
 	recall_cooldown = maxf(0.0, recall_cooldown - delta)
-	_sample_t += delta
-	if _sample_t >= 0.1:
-		_sample_t = 0.0
-		_record()
+	_record()
 	if echo:
 		time_left -= delta
 		if time_left <= 0.0:
@@ -70,15 +84,45 @@ func _physics_process(delta: float) -> void:
 			return
 		echo.visible = RealityManager.present(echo_reality)
 		_echo_elapsed = minf(_echo_elapsed + delta, REPLAY)
-		echo.global_position = _echo_at(_echo_start + _echo_elapsed)
+		_replay_at(_echo_start + _echo_elapsed)
 
 
-func _echo_at(t: float) -> Vector3:
+func _replay_at(t: float) -> void:
 	while _seg + 1 < _echo_times.size() - 1 and _echo_times[_seg + 1] <= t:
 		_seg += 1
 	var nxt := mini(_seg + 1, _echo_times.size() - 1)
-	var w := inverse_lerp(_echo_times[_seg], _echo_times[nxt], t) if nxt != _seg else 1.0
-	return _echo_positions[_seg].lerp(_echo_positions[nxt], clampf(w, 0.0, 1.0))
+	var w := clampf(inverse_lerp(_echo_times[_seg], _echo_times[nxt], t), 0.0, 1.0) if nxt != _seg else 1.0
+	echo.global_position = _echo_positions[_seg].lerp(_echo_positions[nxt], w)
+	var start := _echo_poses[_seg]
+	var end := _echo_poses[nxt]
+	for i in _echo_model_nodes.size():
+		var part := _echo_model_nodes[i] as Node3D
+		var from_transform := start.transforms[i]
+		var to_transform := end.transforms[i]
+		part.transform = from_transform if from_transform == to_transform else from_transform.interpolate_with(to_transform, w)
+		# The live model may be hidden by the camera arm. The echo stays visible.
+		part.visible = i == 0 or bool(start.visibility[i] if w < 1.0 else end.visibility[i])
+
+
+func _make_echo_model() -> void:
+	var model := player.model.duplicate(0) as Node3D
+	echo.add_child(model)
+	_echo_model_nodes = [model]
+	_echo_model_nodes.append_array(model.find_children("*", "Node3D", true, false))
+	for node in _echo_model_nodes:
+		var mesh := node as MeshInstance3D
+		if mesh == null or mesh.mesh == null:
+			continue
+		mesh.material_overlay = null
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		for surface in mesh.mesh.get_surface_count():
+			var source := mesh.get_active_material(surface) as StandardMaterial3D
+			var ghost := source.duplicate() as StandardMaterial3D if source else StandardMaterial3D.new()
+			ghost.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			ghost.albedo_color = ghost.albedo_color.lerp(Color("#DCE6EE"), 0.55)
+			ghost.albedo_color.a *= 0.65
+			mesh.set_surface_override_material(surface, ghost)
+		mesh.material_override = null
 
 
 func active_echo() -> Node3D:
@@ -99,20 +143,18 @@ func project() -> void:
 		return
 	_echo_times = _times.duplicate()
 	_echo_positions = _positions.duplicate()
+	_echo_poses = _poses.duplicate()
 	_echo_start = _time - REPLAY
 	_echo_elapsed = 0.0
 	_seg = 0
 	echo = Node3D.new()
 	echo.name = "Echo"
-	var body := Palette.capsule(0.4, 1.8, Color("#DCE6EE"), 0.0, 0.7)
-	(body.material_override as StandardMaterial3D).shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	body.position.y = 0.9
-	echo.add_child(body)
+	_make_echo_model()
 	var anchor := Palette.box(Vector3(0.3, 0.3, 0.3), Palette.CYAN, 3.0)
 	anchor.position.y = 2.1
 	echo.add_child(anchor)
 	player.get_parent().add_child(echo)
-	echo.global_position = _echo_at(_echo_start)
+	_replay_at(_echo_start)
 	echo.add_to_group("echo")
 	echo_reality = RealityManager.active
 	time_left = LIFETIME
@@ -164,3 +206,5 @@ func _clear() -> void:
 	if echo:
 		echo.queue_free()
 	echo = null
+	_echo_model_nodes.clear()
+	_echo_poses.clear()
