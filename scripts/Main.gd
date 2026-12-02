@@ -40,6 +40,11 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--scene="):
 			start = clampi(int(a.trim_prefix("--scene=")), 1, 8)
+	if OS.has_feature("web"):
+		# web build: index.html?scene=3 jumps straight to a chapter
+		var q = JavaScriptBridge.eval("new URLSearchParams(window.location.search).get('scene') || ''", true)
+		if str(q).is_valid_int():
+			start = clampi(int(str(q)), 1, 8)
 	if start == 1:
 		hud.show_title()
 		await hud.title_dismissed

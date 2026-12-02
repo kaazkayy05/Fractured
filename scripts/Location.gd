@@ -135,26 +135,143 @@ func place_player(pos: Vector3, yaw := 0.0) -> void:
 	player.echo.reset_history()
 
 
+## Per-reality mood: Nova is cool and clinical, Veyra warm golden-green. Tweened on every reality change.
+const MOOD := {
+	0: {"top": Color("#2c5c9c"), "hor": Color("#a9c6e0"), "sun": Color("#e8f1ff"), "amb": Color("#d2e2ff"),
+		"fog": Color("#9db7d2"), "dust": Color(0.45, 0.9, 1.0, 0.55), "tint": Color("#8fb4ff")},
+	1: {"top": Color("#3b7d69"), "hor": Color("#f2d79c"), "sun": Color("#ffdf9e"), "amb": Color("#ecf2c4"),
+		"fog": Color("#cfc893"), "dust": Color(0.9, 1.0, 0.45, 0.6), "tint": Color("#ffd98a")},
+}
+var _sun: DirectionalLight3D
+var _sky_mat: ProceduralSkyMaterial
+var _outdoor := false
+var _base_sky: Color
+var _base_ambient: Color
+var _dust: CPUParticles3D
+var _mood_tw: Tween
+
+
 func environment(sky: Color, ambient: Color, ambient_energy := 0.9, sun_energy := 0.9, fog := 0.0) -> void:
+	_outdoor = sky.v > 0.3
+	_base_sky = sky
+	_base_ambient = ambient
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = ambient
-	env.ambient_light_energy = ambient_energy
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	if fog > 0.0:
+	# less flat fill light, more sun: real light/shadow contrast on the surfaces
+	env.ambient_light_energy = ambient_energy * (0.55 if _outdoor else 0.85)
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 0.8 if _outdoor else 1.0
+	env.tonemap_white = 6.0
+	# bloom only on the bright emissive trim / crystals / lanterns, plus extra colour and contrast so textures pop
+	env.glow_enabled = true
+	env.glow_intensity = 0.45
+	env.glow_strength = 1.0
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = 1.1
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.25
+	env.adjustment_contrast = 1.08
+	if _outdoor:
+		_sky_mat = ProceduralSkyMaterial.new()
+		_sky_mat.sky_top_color = MOOD[0].top
+		_sky_mat.sky_horizon_color = MOOD[0].hor
+		_sky_mat.ground_horizon_color = MOOD[0].hor
+		_sky_mat.ground_bottom_color = MOOD[0].top.darkened(0.6)
+		_sky_mat.sun_angle_max = 20.0
+		var s := Sky.new()
+		s.sky_material = _sky_mat
+		env.background_mode = Environment.BG_SKY
+		env.sky = s
 		env.fog_enabled = true
-		env.fog_light_color = sky
-		env.fog_density = fog
+		env.fog_light_color = MOOD[0].fog
+		env.fog_density = maxf(fog, 0.0018)
+		env.fog_sky_affect = 0.0
+	else:
+		env.background_mode = Environment.BG_COLOR
+		env.background_color = sky
+		if fog > 0.0:
+			env.fog_enabled = true
+			env.fog_light_color = sky
+			env.fog_density = fog
 	_env = WorldEnvironment.new()
 	_env.environment = env
 	add_child(_env)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-55, -35, 0)
-	sun.light_energy = sun_energy
-	sun.shadow_enabled = false
-	add_child(sun)
+	_sun = DirectionalLight3D.new()
+	_sun.rotation_degrees = Vector3(-48, -35, 0)
+	_sun.light_energy = sun_energy * (1.2 if _outdoor else 1.0)
+	_sun.shadow_enabled = _outdoor
+	if _outdoor:
+		_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		_sun.directional_shadow_max_distance = 60.0
+		_sun.shadow_blur = 1.5
+		_sun.shadow_bias = 0.06
+		RenderingServer.directional_shadow_atlas_set_size(2048, true)
+	add_child(_sun)
+	_ambient_dust()
+	if not RealityManager.reality_changed.is_connected(_apply_mood):
+		RealityManager.reality_changed.connect(_apply_mood)
+	_apply_mood(RealityManager.active, true)
+
+
+func _ambient_dust() -> void:
+	## Floating motes around the player: cyan dust in Nova, pollen / spores in Veyra.
+	_dust = CPUParticles3D.new()
+	_dust.amount = 140 if _outdoor else 90
+	_dust.lifetime = 7.0
+	_dust.preprocess = 7.0
+	_dust.local_coords = false
+	_dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_dust.emission_box_extents = Vector3(14, 5, 14) if _outdoor else Vector3(9, 3, 9)
+	_dust.direction = Vector3(0, 1, 0)
+	_dust.spread = 180.0
+	_dust.gravity = Vector3(0, 0.05, 0)
+	_dust.initial_velocity_min = 0.05
+	_dust.initial_velocity_max = 0.3
+	_dust.scale_amount_min = 0.5
+	_dust.scale_amount_max = 1.3
+	var q := QuadMesh.new()
+	q.size = Vector2(0.06, 0.06)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.vertex_color_use_as_albedo = true
+	q.material = m
+	_dust.mesh = q
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 0))
+	g.add_point(0.2, Color(1, 1, 1, 1))
+	g.add_point(0.8, Color(1, 1, 1, 1))
+	g.set_color(g.get_point_count() - 1, Color(1, 1, 1, 0))
+	_dust.color_ramp = g
+	add_child(_dust)
+
+
+func _apply_mood(r: int, instant := false) -> void:
+	if _env == null or not is_instance_valid(_env):
+		return
+	var md: Dictionary = MOOD.get(r, MOOD[0])
+	var env := _env.environment
+	if _dust:
+		_dust.color = md.dust
+	if _mood_tw:
+		_mood_tw.kill()
+	var targets := [[_sun, "light_color", md.sun],
+		[env, "ambient_light_color", _base_ambient.lerp(md.amb, 0.45 if _outdoor else 0.25)]]
+	if _outdoor:
+		targets += [[_sky_mat, "sky_top_color", md.top], [_sky_mat, "sky_horizon_color", md.hor],
+			[_sky_mat, "ground_horizon_color", md.hor], [env, "fog_light_color", md.fog]]
+	else:
+		targets.append([env, "background_color", _base_sky.lerp(md.tint, 0.08)])
+	if instant:
+		for tg in targets:
+			(tg[0] as Object).set(tg[1], tg[2])
+		return
+	_mood_tw = create_tween().set_parallel(true)
+	for tg in targets:
+		_mood_tw.tween_property(tg[0], tg[1], tg[2], 0.6)
 
 
 func omni(pos: Vector3, c: Color, energy := 1.5, rng := 12.0) -> OmniLight3D:
@@ -213,6 +330,8 @@ func _apply_extras(room: Node) -> void:
 
 
 func _process(delta: float) -> void:
+	if _dust and player:
+		_dust.global_position = player.global_position + Vector3(0, 1.5, 0)
 	for s in _spinners:
 		if is_instance_valid(s.node):
 			(s.node as Node3D).rotate_object_local(s.axis, s.speed * delta)
@@ -405,7 +524,8 @@ func open_gate(g: StaticBody3D) -> void:
 var _props := {}
 const PROP_SIZE := {"Barricade": Vector3(3.0, 1.2, 0.6), "CrateStack": Vector3(2.2, 2.0, 1.2),
 	"Lamp": Vector3(0.3, 4.5, 0.3), "DroneDock": Vector3(1.4, 1.7, 1.4), "Kiosk": Vector3(2.0, 2.6, 1.6),
-	"Crystal": Vector3(1.0, 2.0, 1.0)}
+	"Crystal": Vector3(1.0, 2.0, 1.0), "Bench": Vector3(2.0, 0.9, 0.6), "Tree": Vector3(1.0, 3.0, 1.0),
+	"Sign": Vector3(0.5, 2.5, 0.5), "Vending": Vector3(1.0, 2.1, 0.8)}
 
 
 func prop(kind: String, pos: Vector3, yaw := 0.0, reality := -1, solid := true) -> Node3D:

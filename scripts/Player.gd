@@ -181,8 +181,15 @@ func _physics_process(delta: float) -> void:
 	velocity.z = move_toward(velocity.z, target_v.z, accel * delta)
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
-	elif control_enabled and Input.is_action_just_pressed("jump"):
+	elif control_enabled and Input.is_action_just_pressed("jump") and _ledge == Vector3.INF:
 		velocity.y = JUMP
+	# ledge climb: Space next to a ledge up to ~4 m high pulls you up onto it
+	_ledge = _find_ledge(dir) if control_enabled and not _climbing else Vector3.INF
+	if _ledge != Vector3.INF and Input.is_action_just_pressed("jump"):
+		_climb(_ledge)
+		return
+	if _climbing:
+		return
 	move_and_slide()
 
 	if combat.is_attacking():
@@ -244,6 +251,8 @@ func _interaction(delta: float) -> void:
 			h.set_prompt(("[Hold E] " if it.hold_time > 0.0 else "[E] ") + it.prompt, _hold_t / it.hold_time if it.hold_time > 0.0 else -1.0)
 		elif best is Structure:
 			h.set_prompt((best as Structure).prompt())
+		elif can_climb():
+			h.set_prompt("[Space] Climb up")
 		else:
 			h.set_prompt("")
 	if best == null or Time.get_ticks_msec() < interact_block_until:
@@ -262,6 +271,82 @@ func _interaction(delta: float) -> void:
 			(best as Interactable).use()
 		elif best is Structure:
 			(best as Structure).manipulate()
+
+
+var _ledge := Vector3.INF
+var _climbing := false
+
+
+func _find_ledge(move_dir: Vector3) -> Vector3:
+	## A walkable ledge 1.1-4.3 m above the feet, right in front of a wall the player faces / walks into.
+	var fwd := move_dir if move_dir.length() > 0.1 else -model.global_basis.z
+	fwd.y = 0
+	if fwd.length() < 0.1:
+		return Vector3.INF
+	fwd = fwd.normalized()
+	var space := get_world_3d().direct_space_state
+	var base := global_position
+	# up against a wall at chest height, or right next to the lip of a thin raised deck (no wall below it)
+	var q := PhysicsRayQueryParameters3D.create(base + Vector3(0, 1.0, 0), base + Vector3(0, 1.0, 0) + fwd * 0.9, 1)
+	q.exclude = [get_rid()]
+	var wall := space.intersect_ray(q)
+	var wall_pos: Vector3 = wall.position if wall else base + Vector3(0, 1.0, 0) + fwd * 0.35
+	var shape := PhysicsShapeQueryParameters3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.32
+	cap.height = 1.7
+	shape.shape = cap
+	shape.collision_mask = 1
+	shape.exclude = [get_rid()]
+	# try a few spots past the edge (the first can land on a thin railing - skip those)
+	for reach in [0.45, 0.9, 1.35]:
+		var probe: Vector3 = wall_pos + fwd * float(reach)
+		var top := _down_hit(space, probe, base.y)
+		if top.is_empty():
+			continue
+		var tp: Vector3 = top.position
+		var h := tp.y - base.y
+		if h < 1.1 or h > 4.3:
+			continue
+		var beyond := _down_hit(space, probe + fwd * 0.5, base.y)
+		if beyond.is_empty() or absf((beyond.position as Vector3).y - tp.y) > 0.25:
+			continue
+		# nothing over our head up to the climb height (else we're under a deck, not at its edge)
+		var up := PhysicsRayQueryParameters3D.create(base + Vector3(0, 1.0, 0), Vector3(base.x, tp.y + 1.8, base.z), 1)
+		up.exclude = [get_rid()]
+		if not space.intersect_ray(up).is_empty():
+			continue
+		shape.transform = Transform3D(Basis(), tp + Vector3(0, 0.95, 0))
+		if space.intersect_shape(shape, 1).is_empty():
+			return tp
+	return Vector3.INF
+
+
+func _down_hit(space: PhysicsDirectSpaceState3D, p: Vector3, base_y: float) -> Dictionary:
+	var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, base_y + 4.6, p.z), Vector3(p.x, base_y + 0.9, p.z), 1)
+	q.exclude = [get_rid()]
+	var hit := space.intersect_ray(q)
+	if hit.is_empty() or (hit.normal as Vector3).y < 0.7:
+		return {}
+	return hit
+
+
+func can_climb() -> bool:
+	return _ledge != Vector3.INF
+
+
+func _climb(to: Vector3) -> void:
+	_climbing = true
+	velocity = Vector3.ZERO
+	var dir := Vector3(to.x - global_position.x, 0, to.z - global_position.z)
+	face(dir)
+	var mid := Vector3(global_position.x, to.y + 0.3, global_position.z)
+	var tw := create_tween()
+	tw.tween_property(self, "global_position", mid, 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(self, "global_position", to + Vector3(0, 0.05, 0), 0.18)
+	await tw.finished
+	_climbing = false
+	_ledge = Vector3.INF
 
 
 func on_reality_shifted() -> void:

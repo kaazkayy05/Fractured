@@ -262,6 +262,67 @@ class Wing:
             self.collide("COL_Gate", x - 0.6, x + 0.6, y, y + 0.25, 0, 1.05)
             y += 0.25 + gap
 
+    # ------------------------------------------------------------ detail dressing (no collision)
+    def pipes(self, x0, x1, y, z, axis="x"):
+        """Ceiling pipe run (Nova) / climbing root (Veyra)."""
+        pt = self.p("Pipes")
+        for k, off in enumerate((0.0, 0.32)):
+            if self.nova:
+                if axis == "x":
+                    pt.box(x0, x1, y - 0.1 + off, y + 0.1 + off, z - 0.2, z, CHR if k == 0 else SIL)
+                else:
+                    pt.box(y - 0.1 + off, y + 0.1 + off, x0, x1, z - 0.2, z, CHR if k == 0 else SIL)
+            else:
+                n = int(abs(x1 - x0) / 1.5) + 1
+                for i in range(n):
+                    a = x0 + (x1 - x0) * i / n
+                    cx, cy = (a + 0.75, y + off) if axis == "x" else (y + off, a + 0.75)
+                    pt.tilted(cx, cy, z - 0.3 + self.rng.uniform(-0.15, 0.15), 1.6 if axis == "x" else 0.22,
+                              0.22 if axis == "x" else 1.6, 0.22, rz=self.rng.uniform(-8, 8), m=BRK)
+        if self.nova:
+            a = x0 + 1.0
+            while a < x1 - 0.5:
+                if axis == "x":
+                    pt.box(a - 0.08, a + 0.08, y - 0.14, y + 0.46, z - 0.24, z + 0.02, CYN)
+                else:
+                    pt.box(y - 0.14, y + 0.46, a - 0.08, a + 0.08, z - 0.24, z + 0.02, CYN)
+                a += 3.0
+
+    def screen(self, x, y, z, w=1.6, rz=0.0):
+        """Wall display (Nova) / overgrown dead panel + hanging vines (Veyra)."""
+        pt = self.p("Screens")
+        if self.nova:
+            pt.tilted(x, y, z, w + 0.12, 0.08, w * 0.6 + 0.12, rz=rz, m=CHR)
+            pt.tilted(x, y, z + 0.06, w, 0.1, w * 0.6, rz=rz, m=CYN)
+        else:
+            pt.tilted(x, y, z, w, 0.08, w * 0.6, rz=rz, rx=self.rng.uniform(-6, 6), m=CON)
+            for k in range(3):
+                pt.tilted(x - w / 2 + 0.3 + k * w / 3, y, z - 1.2, 0.06, 0.12, 1.2 + w * 0.6, rz=rz, m=MOS)
+
+    def stripes(self, x0, x1, y0, y1):
+        """Hazard floor stripes (Nova) / moss runner (Veyra)."""
+        pt = self.p("FloorDetail")
+        if self.nova:
+            x = x0
+            k = 0
+            while x < x1:
+                pt.box(x, min(x + 0.5, x1), y0, y1, 0.0, 0.012, AMB if k % 2 == 0 else CHR)
+                x += 0.5
+                k += 1
+        else:
+            pt.box(x0, x1, y0, y1, 0.0, 0.02, MOS)
+
+    def mushrooms(self, x, y, n=5):
+        if self.nova:
+            return
+        pt = self.p("Mushrooms")
+        for _ in range(n):
+            cx, cy = x + self.rng.uniform(-0.8, 0.8), y + self.rng.uniform(-0.8, 0.8)
+            h = self.rng.uniform(0.2, 0.7)
+            r = self.rng.uniform(0.12, 0.3)
+            pt.box(cx - 0.04, cx + 0.04, cy - 0.04, cy + 0.04, 0, h, CLO)
+            pt.box(cx - r, cx + r, cy - r, cy + r, h, h + 0.08, LAN)
+
     # ------------------------------------------------------------ build objects + export
     def finish(self):
         for name, part in self.parts.items():
@@ -317,6 +378,17 @@ def build_w1(style):
         for p in [(-14, -24), (14, -44), (-6, -43), (10, -26), (0, -31)]:
             w.crystal(*p, s=1.2)
     # loading dock outside the hall (exit to the city)
+    # detail
+    w.pipes(-21, -9.6, -2.6, 4.5, axis="y")
+    w.pipes(-15.5, 15.5, -44.4, 7.0)
+    w.pipes(-15.5, 15.5, -22.2, 7.0)
+    for (x, y, rz) in [(-2.85, -13, 90), (2.85, -18, 90), (-15.85, -30, 90), (15.85, -30, 90), (-15.85, -38, 90), (15.85, -38, 90),
+                       (-6, -21.45, 0), (6, -21.45, 0), (10.85, -13, 90)]:
+        w.screen(x, y, 2.6, 1.6, rz)
+    w.stripes(-2.2, 2.2, -21.6, -20.9)
+    w.stripes(-2.5, 2.5, -45.6, -44.9)
+    for p in [(-14, -43), (14, -23), (-9, -24), (3, -44), (-2.4, -11), (10, -18)]:
+        w.mushrooms(*p)
     w.room("Dock", -7, 7, -53, -45.3, 5.0, doors={"N": [(0, 5.0)]}, open_sides=("S",), ceiling=False)
     w.cover(-4.5, -50, 2.0, 1.5, 1.3)
     w.cover(4.5, -50, 2.0, 1.5, 1.3)
@@ -340,6 +412,13 @@ def build_w2(style):
     w.sign(32, 7.7, 5.0, 8.0)
     w.sign(20, -7, 5.0, 3.0, rz=90)
     w.wall_roots(18.6, 46, 8, 8.0, 10, facing=-1)
+    w.pipes(19, 45.5, 7.4, 9.0)
+    w.pipes(19, 45.5, -21.4, 9.0)
+    for (x, y, rz) in [(26, 7.55, 0), (38, 7.55, 0), (30, -21.55, 0), (42, -21.55, 0), (45.55, -12, 90), (45.55, 0, 90)]:
+        w.screen(x, y, 3.0, 2.4, rz)
+    w.stripes(18.9, 19.6, -9.5, -4.5)
+    for p in [(20, -20), (45, 6), (36, -20), (27, -2)]:
+        w.mushrooms(*p, n=7)
     if style == "V":
         for p in [(44, -20), (21, 6), (33, -10), (25, -20)]:
             w.crystal(*p, s=1.4)
@@ -359,6 +438,9 @@ def build_w3(style):
     w.cover(-26, 9.0, 2.0, 1.2)
     w.cover(-30, 5.0, 1.6, 1.2)
     w.wall_roots(-33.7, -18.6, 10.0, 4.0, 5)
+    w.pipes(-33.5, -19, 9.4, 4.5)
+    w.screen(-24, 4.15, 2.4, 1.4)
+    w.mushrooms(-32, 9.0)
     if style == "V":
         w.crystal(-22, 4.8, 0.9)
     w.finish()
@@ -375,6 +457,13 @@ def build_w4(style):
         w.cover(x0 + 7.7, -0.6, 2.0, 1.2)
         w.sign(x0 + 7.7, 0.35, 3.5, 4.0)
         w.wall_roots(x0, x0 + 15.4, 0.5, 5.0, 4)
+        w.pipes(x0 + 0.2, x0 + 15.2, -6.1, 6.0)
+        w.pipes(x0 + 0.2, x0 + 15.2, 0.0, 6.0)
+        w.screen(x0 + 3.5, -6.45, 2.6, 1.4)
+        w.screen(x0 + 12, 0.45, 2.6, 1.4)
+        w.stripes(x0 + 0.3, x0 + 15.1, -3.4, -2.6)
+        w.mushrooms(x0 + 5, -5.8)
+        w.mushrooms(x0 + 10, -0.3)
         if style == "V":
             w.crystal(x0 + 2, -5.6, 0.8)
             w.crystal(x0 + 13, -0.4, 0.8)
@@ -415,6 +504,37 @@ def build_w5(style):
         k.box(-1.0, 1.0, -0.8, 0.8, 0, 2.6, SIL)
         k.box(-1.1, 1.1, -0.9, 0.9, 2.6, 2.8, CHR)
         k.box(-0.8, 0.8, -0.82, -0.8, 1.2, 2.2, CYN)
+        be = prop("Bench")
+        be.box(-1.0, 1.0, -0.25, 0.25, 0.42, 0.5, SIL)
+        be.box(-1.0, 1.0, 0.2, 0.28, 0.5, 0.95, SIL)
+        be.box(-0.9, -0.75, -0.2, 0.2, 0, 0.42, CHR)
+        be.box(0.75, 0.9, -0.2, 0.2, 0, 0.42, CHR)
+        be.box(-1.0, 1.0, -0.27, -0.25, 0.44, 0.48, CYN)
+        t = prop("Tree")              # Nova: planter with a trimmed cube tree
+        t.box(-0.8, 0.8, -0.8, 0.8, 0, 0.7, CHR)
+        t.box(-0.82, 0.82, -0.82, 0.82, 0.62, 0.7, CYN)
+        t.box(-0.7, 0.7, -0.7, 0.7, 0.7, 0.75, MOS)
+        t.box(-0.09, 0.09, -0.09, 0.09, 0.7, 2.4, BRK)
+        t.box(-0.75, 0.75, -0.75, 0.75, 2.2, 3.4, MOS)
+        t.box(-0.5, 0.5, -0.5, 0.5, 3.4, 3.9, MOS)
+        s = prop("Sign")              # holo billboard on a pole
+        s.box(-0.07, 0.07, -0.07, 0.07, 0, 3.0, CHR)
+        s.box(-1.3, 1.3, -0.06, 0.06, 3.0, 4.4, CHR)
+        s.box(-1.2, 1.2, -0.08, 0.08, 3.1, 4.3, CYN)
+        s.box(-1.2, 0.2, -0.1, 0.1, 3.5, 3.65, AMB)
+        bo = prop("Bollard")
+        bo.box(-0.15, 0.15, -0.15, 0.15, 0, 0.9, SIL)
+        bo.box(-0.16, 0.16, -0.16, 0.16, 0.7, 0.78, CYN)
+        v = prop("Vending")
+        v.box(-0.6, 0.6, -0.45, 0.45, 0, 2.1, CHR)
+        v.box(-0.5, 0.5, -0.47, -0.45, 0.9, 1.95, CYN)
+        v.box(-0.5, 0.5, -0.47, -0.45, 0.2, 0.5, AMB)
+        r = prop("Rubble")            # Nova: tipped bin + scattered panels
+        r.box(-0.35, 0.35, -0.35, 0.35, 0, 1.0, SIL)
+        r.box(-0.37, 0.37, -0.37, 0.37, 0.85, 0.92, CYN)
+        for i in range(4):
+            r.tilted(rng.uniform(-1.2, 1.2), rng.uniform(-1.0, 1.0), 0, rng.uniform(0.3, 0.7), rng.uniform(0.3, 0.7),
+                     0.06, rz=rng.uniform(0, 90), m=CHR)
     else:
         b = prop("Barricade")
         for i in range(5):
@@ -441,6 +561,42 @@ def build_w5(style):
             a = kk * 72 + rng.uniform(-20, 20)
             x.tilted(math.cos(math.radians(a)) * 0.35, math.sin(math.radians(a)) * 0.35, 0, 0.3, 0.3,
                      rng.uniform(1.0, 2.4), rz=a, rx=rng.uniform(-30, 30), m=CRY)
+        be = prop("Bench")            # log bench
+        be.tilted(0, 0, 0, 2.0, 0.5, 0.45, m=BRK)
+        be.box(-0.9, 0.9, -0.2, 0.2, 0.45, 0.48, MOS)
+        t = prop("Tree")              # big gnarled tree, layered canopy
+        t.tilted(0, 0, 0, 0.5, 0.5, 3.2, rz=10, m=BRK)
+        t.tilted(0.25, 0, 2.6, 0.25, 0.25, 1.6, ry=35, m=BRK)
+        t.tilted(-0.25, 0.1, 2.4, 0.25, 0.25, 1.6, ry=-35, m=BRK)
+        for i in range(3):
+            rr = 1.9 - i * 0.5
+            t.tilted(rng.uniform(-0.3, 0.3), rng.uniform(-0.3, 0.3), 3.3 + i * 0.7, rr * 2, rr * 2, 0.8,
+                     rz=rng.uniform(0, 90), m=MOS)
+        for i in range(4):
+            a = i * 90 + rng.uniform(-20, 20)
+            t.tilted(math.cos(math.radians(a)) * 0.45, math.sin(math.radians(a)) * 0.45, 0, 0.9, 0.2, 0.3, rz=a, m=BRK)
+        t.box(-0.06, 0.06, 0.9, 1.0, 2.2, 3.4, LAN)
+        s = prop("Sign")              # carved totem with lantern
+        s.box(-0.25, 0.25, -0.25, 0.25, 0, 2.6, BRK)
+        s.box(-0.32, 0.32, -0.32, 0.32, 1.6, 1.9, MOS)
+        s.box(-0.6, 0.6, -0.1, 0.1, 2.3, 2.45, BRK)
+        s.box(-0.62, -0.42, -0.12, 0.12, 1.9, 2.3, LAN)
+        s.box(0.42, 0.62, -0.12, 0.12, 1.9, 2.3, LAN)
+        bo = prop("Bollard")          # glowing mushroom cluster
+        for i in range(5):
+            cx, cy = rng.uniform(-0.5, 0.5), rng.uniform(-0.5, 0.5)
+            h = rng.uniform(0.25, 0.9)
+            rr = rng.uniform(0.12, 0.3)
+            bo.box(cx - 0.05, cx + 0.05, cy - 0.05, cy + 0.05, 0, h, CLO)
+            bo.box(cx - rr, cx + rr, cy - rr, cy + rr, h, h + 0.1, LAN)
+        v = prop("Vending")           # lantern post
+        v.box(-0.08, 0.08, -0.08, 0.08, 0, 2.2, BRK)
+        v.box(-0.2, 0.2, -0.2, 0.2, 2.2, 2.6, LAN)
+        v.box(-0.26, 0.26, -0.26, 0.26, 2.6, 2.68, BRK)
+        r = prop("Rubble")            # mossy broken concrete
+        for i in range(5):
+            r.tilted(rng.uniform(-1.0, 1.0), rng.uniform(-0.8, 0.8), 0, rng.uniform(0.4, 0.9), rng.uniform(0.4, 0.9),
+                     rng.uniform(0.2, 0.6), rz=rng.uniform(0, 90), rx=rng.uniform(-15, 15), m=CON if i % 2 else MOS)
     objs = []
     for name, part in props.items():
         v, f, m = fc.with_material_index(part.items)
