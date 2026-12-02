@@ -32,6 +32,24 @@ func set_guard(on: bool) -> void:
 	guarding = on
 
 
+func block_projectile(p: Projectile) -> bool:
+	## Guarding stops enemy bolts completely. Guarding within the parry window sends the bolt back at
+	## whoever fired it. Returns true if the bolt was handled (no damage to the player).
+	if not guarding:
+		return false
+	var at := p.global_position
+	if guard_time <= PARRY_WINDOW and is_instance_valid(p.shooter) and p.shooter is EnemyAI:
+		p.reflect(player)
+		player.toast("DEFLECTED!", 1.0)
+		Sound.play("sfx_counter")
+		FX.ring(player.get_parent(), at, 0.9, Palette.CYAN, 0.2)
+		return true
+	Sound.play("sfx_block", at, -2.0, 0.08, 40)
+	FX.sphere(player.get_parent(), at, 0.45, Palette.CYAN, 0.12)
+	p.queue_free()
+	return true
+
+
 func filter_damage(amount: float, source: Node) -> float:
 	if not guarding:
 		return amount

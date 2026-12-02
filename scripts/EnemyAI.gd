@@ -14,6 +14,9 @@ extends CharacterBody3D
 signal died(e: EnemyAI)
 
 enum Kind { DRONE, GUARDIAN, CREATURE, ELITE }
+
+const MIN_GAP_FERAL := 1.3        # flying enemies never get closer than this (horizontal) to the player
+const MIN_GAP_NOVA := 1.8
 enum State { IDLE, CHASE, STUNNED, DEAD }
 
 var kind := Kind.DRONE
@@ -293,6 +296,8 @@ func _physics_process(delta: float) -> void:
 			_side_t = 0.8
 			_side_dir = desired.normalized().cross(Vector3.UP) * (1.0 if randf() > 0.5 else -1.0)
 	else:
+		if _lunge_t <= 0.0:
+			desired = _keep_clear(desired, flat)
 		var hover_y := target.global_position.y + hover
 		velocity = desired + _knock
 		velocity.y = (hover_y - global_position.y) * 2.5
@@ -304,6 +309,31 @@ func _physics_process(delta: float) -> void:
 		var look := flat if _windup <= 0.0 or kind != Kind.CREATURE else _lunge_dir
 		var b := Basis.looking_at(look.normalized(), Vector3.UP)
 		global_basis = global_basis.slerp(b, clampf(delta * 8.0, 0.0, 1.0)).orthonormalized()
+
+
+func _keep_clear(desired: Vector3, flat: Vector3) -> Vector3:
+	## Flying enemies keep a horizontal gap from the player so they never sit on the player's head
+	## (they hover at head height and ignore the player's collision), and they spread out from each other.
+	var gap := flat.length()
+	var min_gap := MIN_GAP_FERAL if _feral() else MIN_GAP_NOVA
+	if kind == Kind.ELITE:
+		min_gap += 0.4
+	if gap < min_gap:
+		var away := -flat / gap if gap > 0.05 else Vector3(cos(_strafe * 1.3 + spawn_pos.x), 0, sin(_strafe * 1.3 + spawn_pos.z))
+		var push := (min_gap - gap) / min_gap
+		# drop the inward part of the move and push outward, harder the closer it is
+		var inward := -away
+		desired -= inward * maxf(0.0, desired.dot(inward))
+		desired += away * (3.0 + 9.0 * push)
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e == self or (e as EnemyAI).is_ground():
+			continue
+		var d := global_position - (e as EnemyAI).global_position
+		d.y = 0.0
+		var l := d.length()
+		if l < 1.4 and l > 0.01:
+			desired += d / l * (1.4 - l) * 4.0
+	return desired
 
 
 func _alert() -> void:

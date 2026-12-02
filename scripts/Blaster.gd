@@ -5,7 +5,7 @@ extends Node
 ## until it has fully cooled. Bolts do less damage than a full baton combo, and only half-charge Fracture
 ## Energy, so melee is still worth it up close (and armour rules are the same as for the baton).
 
-const DAMAGE := 7.0
+const DAMAGE := 11.0
 const FIRE_DELAY := 0.17
 const HEAT_PER_SHOT := 11.0
 const COOL_RATE := 40.0

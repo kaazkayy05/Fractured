@@ -3,7 +3,7 @@ extends Node
 ## Combat.gd — COMBOS (Kayla). [LMB] 3-hit melee combo. Reads DefensiveCounter: a perfect guard primes a
 ## counter, and the next strike deals 2.5x damage and stuns. (Combat <-> DefensiveCounter.)
 
-const DAMAGE := [10.0, 12.0, 22.0]
+const DAMAGE := [15.0, 18.0, 33.0]
 const RANGE := 2.6
 const COMBO_WINDOW := 0.8
 

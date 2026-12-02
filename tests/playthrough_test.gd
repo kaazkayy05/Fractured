@@ -121,6 +121,8 @@ func check_blaster(d: EnemyAI) -> void:
 	await frames(15)
 	ok(is_instance_valid(d) and d.hp < hp0, "S1 blaster bolt damaged a training drone (%.0f -> %.0f)" % [hp0, d.hp if is_instance_valid(d) else -1.0])
 	var shots := 0
+	if is_instance_valid(d):
+		d.hp = 1000.0                    # keep it alive for the guard checks that follow
 	for i in 12:
 		player.blaster._cd = 0.0
 		if player.blaster.fire():
@@ -131,6 +133,52 @@ func check_blaster(d: EnemyAI) -> void:
 	player.blaster.overheated = false
 	player.set_weapon("baton")
 	await frames(30)
+
+
+func _bolt_at_player(shooter: EnemyAI, dmg: float) -> Projectile:
+	var p := Projectile.new()
+	p.damage = dmg
+	p.shooter = shooter
+	loc().add_child(p)
+	var aim := player.global_position + Vector3(0, 1.0, 0)
+	p.global_position = aim + player.aim_forward() * 4.0
+	p.velocity = (aim - p.global_position).normalized() * 13.0
+	return p
+
+
+func check_guard_and_drone_gap(d: EnemyAI) -> void:
+	## Holding guard stops enemy bolts; a perfectly timed guard reflects the bolt into the drone that fired it.
+	## Drones never park on top of the player's head.
+	ok(is_instance_valid(d) and d.alive, "S1 training drone still alive for the guard checks")
+	if not is_instance_valid(d) or not d.alive:
+		return
+	d.hp = d.max_hp                      # the stronger weapons nearly killed it in the checks above
+	d.global_position = player.global_position + player.aim_forward() * 7.0 + Vector3(0, 1.5, 0)
+	Input.action_press("guard")
+	await frames(40)                     # past the parry window: a normal block
+	var h0 := player.health
+	var b := _bolt_at_player(d, 30.0)
+	await frames(30)
+	ok(player.defense.guarding and player.health >= h0 - 0.5 and not is_instance_valid(b),
+		"S1 guarding blocks an enemy bolt (health %.0f -> %.0f)" % [h0, player.health])
+	Input.action_release("guard")
+	await frames(5)
+	d.stun_left = 1.0
+	var hp0 := d.hp
+	var b2 := _bolt_at_player(d, 6.0)
+	b2.global_position = player.global_position + Vector3(0, 1.0, 0) + player.aim_forward() * 1.2
+	Input.action_press("guard")          # just in time: inside the 0.3 s parry window
+	await frames(45)
+	Input.action_release("guard")
+	ok(is_instance_valid(d) and d.hp < hp0, "S1 perfect guard reflects the bolt into the drone (%.0f -> %.0f)" % [hp0, d.hp if is_instance_valid(d) else -1.0])
+	if not is_instance_valid(d) or not d.alive:
+		return
+	d.stun_left = 0.0
+	d.state = EnemyAI.State.CHASE
+	d.global_position = player.global_position + Vector3(0.05, 1.6, 0.05)
+	await frames(60)
+	var gap := Vector2(d.global_position.x - player.global_position.x, d.global_position.z - player.global_position.z).length() if is_instance_valid(d) else 9.0
+	ok(gap > 1.0, "S1 a drone on the player's head moves off it (gap %.2f m)" % gap)
 
 
 func check_city_edges() -> void:
@@ -197,6 +245,9 @@ func check_city_edges() -> void:
 			under = g.position
 	ok(under != Vector3.INF, "S3 found ground under a Veyra deck (%s)" % under)
 	if under != Vector3.INF:
+		player.teleport(under + Vector3(0, 0.2, 0))
+		await frames(12)
+		await flush()          # standing here sets off the fracture trigger, whose dialogue pauses the game
 		player.teleport(under + Vector3(0, 0.2, 0))
 		await frames(12)
 		var y_under := player.global_position.y
@@ -308,6 +359,7 @@ func _run() -> void:
 	player.combat.attack()
 	ok(d.hp < hp0, "S1 melee hit damaged a training drone (%.0f -> %.0f)" % [hp0, d.hp])
 	await check_blaster(d)
+	await check_guard_and_drone_gap(d)
 	await goto(Palette.bl(0, -40, 0), "S1 calibration hall south")
 	await goto(Palette.bl(-12, -26, 0), "S1 calibration hall NW")
 	await kill_all()
@@ -384,6 +436,18 @@ func _run() -> void:
 	player.teleport(cs.FRACTURE + Vector3(0, 0.8, 14))
 	await frames(10)
 	await flush()
+	# the plaza fight waits for the player to shift back to Nova and take a few steps, then two tutorial cards
+	if RealityManager.active != NOVA:
+		player.reality_shift.cooldown_left = 0.0
+		player.reality_shift.try_shift()
+		await frames(10)
+		await flush()
+	Input.action_press("move_forward")
+	await frames(40)
+	Input.action_release("move_forward")
+	await frames(5)
+	await flush()
+	await frames(10)
 	ok(enemy_count() == 4, "S3 fracture wave spawned 4 (%d)" % enemy_count())
 	await check_ground_enemies("S3 fracture")
 	await shot("S3 fracture fight")

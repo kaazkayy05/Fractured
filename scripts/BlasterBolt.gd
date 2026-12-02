@@ -4,7 +4,7 @@ extends Node3D
 ## distance to that segment, walls by a ray.
 
 var velocity := Vector3.ZERO
-var damage := 7.0
+var damage := 11.0
 var shooter: Player
 var _left := 70.0
 var _mesh: MeshInstance3D
