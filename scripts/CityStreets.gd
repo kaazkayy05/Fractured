@@ -420,7 +420,6 @@ func _wave1_cleared() -> void:
 		["Dr. Voss", "(comm) More are converging on the fracture, south of you, where the two cities overlap worst. The transit station is past it, to the west."],
 		["Dr. Voss", "(comm) One more thing: your neural trace shows a residual echo. You can use it."],
 	], func():
-		hud.tutorial("Echo [C] and Rift Recall [V]", "[C] projects an ECHO: a ghost that replays your last 8 seconds. Nearby enemies get distracted and chase it instead of you.\n\n[V] RIFT RECALL pulls you back to your echo (or 4 s back along your path). Use it to escape when you're cornered. Costs 25 Fracture Energy.")
 		objective("Head south to the fracture.", FRACTURE, "Fracture")
 		trigger(FRACTURE + Vector3(0, 0, 14), 12.0, _wave2))
 
@@ -428,8 +427,15 @@ func _wave1_cleared() -> void:
 func _wave2() -> void:
 	step_done(1)
 	checkpoint(ground(FRACTURE + Vector3(0, 0.5, 12)), PI)
-	objective("Clear the fracture plaza. Drones are weak in Veyra; creatures are weak in Nova.")
 	waypoint(null)
+	var walkway_line := "Stay in Nova. The raised walkway west to the station is here." if RealityManager.is_nova() else "Press [Q] to switch back to Nova. The raised walkway west to the station is only there in Nova."
+	say([["Dr. Voss", walkway_line]], func():
+		hud.tutorial("Echo Projection [C]", "Press [C] to create an echo that retraces what you did over the last 8 seconds. You need 8 seconds of recorded history before you can use it. Nearby enemies will chase the echo, giving you room to move.")
+		hud.tutorial("Rift Recall [V]", "Press [V] to return to your echo's current position. Your echo must be in the same reality as you. If you have no active echo, you return to where you were 4 seconds ago. Recall costs 25 Fracture Energy.", _start_plaza_wave))
+
+
+func _start_plaza_wave() -> void:
+	objective("Clear the fracture plaza. Drones are weak in Veyra; creatures are weak in Nova.")
 	var c := FRACTURE
 	spawn_wave([c + Vector3(-6, 3, -3), c + Vector3(-9, 3, 4), ["creature", c + Vector3(-4, 0, 2)], ["creature", c + Vector3(-8, 0, -2)]],
 		_wave2_cleared, true)
