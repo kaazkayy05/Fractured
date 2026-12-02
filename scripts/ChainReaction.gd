@@ -38,21 +38,8 @@ func try_pulse() -> bool:
 		player.toast("No unstable structures within 6 m.")
 		return false
 	cooldown_left = COOLDOWN
-	var visited := {}
-	var reactions := 0
-	while not queue.is_empty():
-		var st: Structure = queue.pop_front()
-		if visited.has(st) or not is_instance_valid(st) or not st.is_present():
-			continue
-		visited[st] = true
-		if st.apply_damage(PULSE_DAMAGE, false, 0.12 * reactions):
-			reactions += 1
-		for l in st.linked:
-			if not visited.has(l):
-				queue.append(l)
+	var reactions := Structure.propagate_chain(queue, PULSE_DAMAGE, RADIUS, INSTABILITY_PER_EXTRA, true)
 	Sound.play("sfx_chain")
-	if reactions > 1:
-		InstabilityManager.add(INSTABILITY_PER_EXTRA * (reactions - 1))
 	FX.ring(player.get_parent(), player.global_position + Vector3(0, 0.15, 0), RADIUS, Palette.CYAN, 0.5)
 	player.toast("Chain reaction x%d" % reactions)
 	return true
