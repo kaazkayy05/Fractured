@@ -46,7 +46,7 @@ func try_burst() -> bool:
 	var affected := 0
 	for e in get_tree().get_nodes_in_group("enemy"):
 		var enemy := e as EnemyAI
-		if enemy and enemy.alive and enemy.global_position.distance_to(centre) <= BURST_RADIUS + enemy.radius:
+		if enemy and enemy.alive and enemy.center().distance_to(centre) <= BURST_RADIUS + enemy.radius:
 			enemy.take_damage(BURST_DAMAGE, true, player, 0.0)
 			enemy.interrupt_attack()
 			affected += 1

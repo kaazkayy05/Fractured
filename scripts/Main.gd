@@ -32,9 +32,10 @@ func _ready() -> void:
 	player.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(player)
 	hud.player = player
-	player.died.connect(func(): hud.show_lose("Your health reached zero."))
-	InstabilityManager.critical.connect(func(): hud.show_lose("The reactor reached critical instability."))
-	hud.retry_requested.connect(func(): go_to(checkpoint_scene))
+	player.died.connect(func(): hud.show_lose("Your health reached zero.", true))
+	InstabilityManager.critical.connect(func(): hud.show_lose("The reactor reached critical instability.", false))
+	hud.retry_requested.connect(_on_retry)
+	hud.quit_to_title.connect(func(): get_tree().reload_current_scene())
 	var start := 1
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--scene="):
@@ -85,6 +86,13 @@ func go_to(n: int) -> void:
 	hud.toast("", 0.0)
 	_loading = false
 	await hud.fade_in(0.6)
+
+
+func _on_retry(mode: String) -> void:
+	if mode == "checkpoint" and location and not _loading:
+		location.respawn_player()
+	else:
+		go_to(checkpoint_scene)
 
 
 func _on_location_completed(loc: Location) -> void:

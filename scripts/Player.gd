@@ -36,7 +36,11 @@ var _pitch := -0.3
 var _hold_t := 0.0
 var _hold_target: Object = null
 var _hurt := 0.0
-var _body_mat: StandardMaterial3D
+var _since_hurt := 99.0
+var _armour_hint := false
+var rig: ModelRig
+const REGEN_DELAY := 6.0
+const REGEN_RATE := 4.0
 
 
 func _ready() -> void:
@@ -56,19 +60,12 @@ func _ready() -> void:
 
 	model = Node3D.new()
 	add_child(model)
-	var body := Palette.capsule(0.35, 1.7, Palette.SILVER)
-	body.position.y = 0.88
-	_body_mat = body.material_override
-	model.add_child(body)
-	var visor := Palette.box(Vector3(0.42, 0.14, 0.2), Palette.CYAN, 2.5)
-	visor.position = Vector3(0, 1.5, -0.27)
-	model.add_child(visor)
-	var pack := Palette.box(Vector3(0.4, 0.5, 0.2), Palette.NAVY)
-	pack.position = Vector3(0, 1.1, 0.33)
-	model.add_child(pack)
-	var core := Palette.box(Vector3(0.12, 0.12, 0.05), Palette.VIOLET, 3.0)
-	core.position = Vector3(0, 1.15, -0.33)
-	model.add_child(core)
+	rig = ModelRig.create("player")
+	model.add_child(rig)
+	if not rig.has_model():
+		var body := Palette.capsule(0.35, 1.7, Palette.SILVER)
+		body.position.y = 0.88
+		model.add_child(body)
 	shield_vis = Palette.cyl(0.6, 0.05, Palette.CYAN, 2.0, 16, 0.4)
 	shield_vis.rotation.x = PI / 2
 	shield_vis.position = Vector3(0, 1.1, -0.6)
@@ -150,8 +147,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		pivot.rotation.y -= event.relative.x * MOUSE_SENS
 		_pitch = clampf(_pitch - event.relative.y * MOUSE_SENS, -1.2, 0.6)
 		spring.rotation.x = _pitch
-	elif event.is_action_pressed("pause"):
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		get_viewport().set_input_as_handled()
@@ -161,9 +156,11 @@ func _physics_process(delta: float) -> void:
 	pivot.global_position = global_position + Vector3(0, 1.55, 0)
 	model.visible = spring.get_hit_length() > 1.1      # don't fill the screen with the back of your head
 	_hurt = maxf(0.0, _hurt - delta)
-	_body_mat.albedo_color = Palette.SILVER.lerp(Color(1, 0.3, 0.2), _hurt * 4.0)
 	if dead:
 		return
+	_since_hurt += delta
+	if _since_hurt > REGEN_DELAY and health < max_health:
+		heal(REGEN_RATE * delta)
 	# abilities work even if the browser refused pointer lock (mouse look then just needs a click)
 	var can_act := control_enabled
 	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back") if control_enabled else Vector2.ZERO
@@ -188,10 +185,14 @@ func _physics_process(delta: float) -> void:
 		velocity.y = JUMP
 	move_and_slide()
 
-	if combat.is_attacking() or defense.guarding:
+	if combat.is_attacking():
+		pass                                # Combat.face() already turned us toward the target
+	elif defense.guarding:
 		model.rotation.y = lerp_angle(model.rotation.y, atan2(-fwd.x, -fwd.z), 0.4)
 	elif dir.length() > 0.1:
 		model.rotation.y = lerp_angle(model.rotation.y, atan2(-dir.x, -dir.z), 0.2)
+	rig.walk(Vector2(velocity.x, velocity.z).length() / SPEED if is_on_floor() else 0.2)
+	rig.guard(defense.guarding)
 
 	if not can_act:
 		defense.set_guard(false)
@@ -279,6 +280,11 @@ func take_damage(amount: float, source: Node = null, unblockable := false) -> vo
 		return
 	health = maxf(0.0, health - amount)
 	_hurt = 0.25
+	_since_hurt = 0.0
+	rig.flash(Color(1, 0.2, 0.15), 0.2)
+	var h := hud()
+	if h:
+		h.hurt(amount)
 	health_changed.emit(health, max_health)
 	if health <= 0.0:
 		dead = true
@@ -296,7 +302,32 @@ func revive() -> void:
 	health_changed.emit(health, max_health)
 
 
+func face(dir: Vector3) -> void:
+	if dir.length() > 0.01:
+		model.rotation.y = atan2(-dir.x, -dir.z)
+
+
+func hitstop(t: float) -> void:
+	## brief freeze on a landed hit, for weight
+	if Engine.time_scale < 1.0:
+		return
+	Engine.time_scale = 0.08
+	await get_tree().create_timer(t, true, false, true).timeout
+	Engine.time_scale = 1.0
+
+
+func on_hit_enemy(enemy: EnemyAI, was_armoured: bool) -> void:
+	var h := hud()
+	if h:
+		h.hitmarker(was_armoured)
+	if was_armoured and not _armour_hint and has_ability("shift") and not RealityManager.merged:
+		_armour_hint = true
+		var tip := "Shift to Veyra [Q] to strip its armour." if enemy.kind != EnemyAI.Kind.CREATURE else "Veyra creatures are armoured in Veyra. Shift to Nova [Q] to weaken them."
+		toast("ARMOURED! Grey numbers mean reduced damage. " + tip, 4.5)
+
+
 func swing_fx(step: int, counter: bool) -> void:
+	rig.swing(step)
 	var c := Palette.VIOLET if counter else Palette.CYAN
 	var pos := global_position + Vector3(0, 1.0, 0) + aim_forward() * 1.2
 	FX.sphere(get_parent(), pos, 0.9 if step < 2 else 1.4, c, 0.15)
