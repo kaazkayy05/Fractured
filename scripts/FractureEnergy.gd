@@ -37,8 +37,11 @@ func on_hit() -> void:
 
 
 func try_burst() -> bool:
-	if cooldown_left > 0.0 or energy < BURST_COST:
-		player.toast("Fracture Burst needs %d energy and a ready cooldown (%d / %d)." % [int(BURST_COST), int(energy), int(BURST_COST)])
+	if cooldown_left > 0.0:
+		player.toast("Fracture Burst recharging: %.1fs. Energy %d/%d." % [cooldown_left, int(energy), int(BURST_COST)], 2.0)
+		return false
+	if energy < BURST_COST:
+		player.toast("Fracture Burst needs 40 energy (%d/40). Land hits for +5 or collect violet shards." % int(energy), 2.5)
 		return false
 	add(-BURST_COST)
 	cooldown_left = BURST_COOLDOWN
@@ -59,5 +62,8 @@ func try_burst() -> bool:
 	Sound.play("sfx_burst")
 	FX.ring(player.get_parent(), player.global_position + Vector3(0, 0.2, 0), BURST_RADIUS, Palette.VIOLET, 0.45)
 	FX.sphere(player.get_parent(), centre, BURST_RADIUS, Palette.VIOLET, 0.35)
-	player.toast("Fracture Burst hit %d target(s). Instability +15." % affected, 1.5)
+	var impact_text := "%d target(s) hit for 25 damage each" % affected if affected > 0 else "no enemy or unstable structure in range"
+	player.toast("Fracture Burst: %s (4 m). Energy %d/100. Instability %d/100 (+15)." % [
+		impact_text, int(energy), int(InstabilityManager.value)
+	], 2.5)
 	return true

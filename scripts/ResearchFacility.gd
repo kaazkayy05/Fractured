@@ -223,7 +223,7 @@ func _scene2(direct: bool) -> void:
 		["Dr. Voss", "Focus on the other place you saw, the overgrown one. We called it Veyra in the theory papers. Try to step into it. [Q]"],
 	], func():
 		objective("Use Reality Shift [Q] to step into Veyra.")
-		hud.tutorial("Reality Shift [Q]", "Press [Q] to shift between NOVA (the clean, high-tech city) and VEYRA (the overgrown city in the same place).\n\nWalls, debris and paths differ between the two. If one side is blocked, try the other.\n\nEvery shift raises INSTABILITY (amber bar) a little. It cools down on its own if you stop shifting. Shift has a 3 s cooldown."))
+		hud.tutorial("Reality Shift [Q]", "Press [Q] to swap between NOVA and VEYRA in the same place. This is a reality change, not a time jump.\n\nUse it when the route is blocked or an enemy is armored: paths, cover, and enemy strengths change with the active reality. The shift checks for open space and solid ground. If no safe landing exists, move onto a clear floor and try again.\n\nA successful shift adds 5 instability. At 60+ instability it also grants 10 Fracture Energy. Instability cools by 1 every 3 seconds after 10 seconds without an increase. Shift cooldown: 3 seconds."))
 
 
 func _on_reality(r: int) -> void:
@@ -246,7 +246,7 @@ func _on_energy(v: float) -> void:
 		step_done(1)
 		if not _energy_hint:
 			_energy_hint = true
-			hud.tutorial("Fracture Burst [F]", "You have 40 Fracture Energy. Press [F] to release it in a 4 m blast.\n\nA burst shatters fracture crystals, damages and interrupts every enemy around you, and ignores armour. It costs 40 energy and adds 15 instability.\n\nRefill energy by landing hits or picking up violet crystals.")
+			hud.tutorial("Fracture Burst [F]", "You have 40 Fracture Energy. Press [F] near a fracture crystal, structure, or group of enemies to release a 4 m blast.\n\nEach burst deals 25 damage, interrupts enemy attacks, and damages unstable structures, even through enemy armor. It costs 40 energy, has a 5-second cooldown, and adds 15 instability.\n\nSuccessful hits give 5 energy. Violet crystals also restore energy. The HUD shows your exact energy and Burst cooldown.")
 		objective("Shatter the fracture crystal at the main exit with a Fracture Burst [F] (within 4 m, in Veyra).", Palette.bl(0, -7.2, 0), "Crystal")
 	elif _first_veyra:
 		objective("Collect Fracture Energy in Veyra (%d / 40)." % int(v))
