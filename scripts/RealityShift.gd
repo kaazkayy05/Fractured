@@ -45,6 +45,11 @@ func try_shift() -> void:
 	Sound.play("sfx_shift")
 	var high := InstabilityManager.value >= HIGH_INSTABILITY
 	var old := RealityManager.active
+	var old_position := player.global_position
+	var old_velocity := player.velocity
+	var old_control_enabled := player.control_enabled
+	player.control_enabled = false
+	player.velocity = Vector3.ZERO
 	RealityManager.set_reality(1 - old)
 	# collision shapes toggle deferred; wait for physics to see the new reality
 	await get_tree().physics_frame
@@ -52,10 +57,17 @@ func try_shift() -> void:
 	var safe := find_safe_position(player.global_position)
 	if safe == Vector3.INF:
 		RealityManager.set_reality(old)
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		player.global_position = old_position
+		player.velocity = old_velocity
+		player.control_enabled = old_control_enabled
 		in_progress = false
-		player.toast("No safe position in %s." % RealityManager.reality_name(1 - old))
+		player.toast("No safe landing in %s here. Move onto solid ground, then shift." % RealityManager.reality_name(1 - old), 2.5)
 		return
 	player.global_position = safe
+	player.velocity = old_velocity
+	player.control_enabled = old_control_enabled
 	in_progress = false
 	cooldown_left = COOLDOWN
 	RealityManager.shifted.emit(RealityManager.active)   # InstabilityManager: +5
@@ -63,7 +75,11 @@ func try_shift() -> void:
 	if high:
 		player.fracture.add(10.0)
 	player.on_reality_shifted()
-	player.toast("Shifted to %s.%s" % [RealityManager.reality_name(), "  +10 Fracture Energy (high instability)" if high else ""], 1.5)
+	var instability_text := "%d/100 (+5)" % int(InstabilityManager.value)
+	player.toast("Shifted to %s: paths and enemy weaknesses changed. Instability %s.%s" % [
+		RealityManager.reality_name(), instability_text,
+		" +10 Fracture Energy (high instability)." if high else ""
+	], 2.5)
 
 
 func find_safe_position(origin: Vector3) -> Vector3:
@@ -77,7 +93,18 @@ func find_safe_position(origin: Vector3) -> Vector3:
 	var space := player.get_world_3d().direct_space_state
 	for off in OFFSETS:
 		var c := origin + off
-		q.transform = Transform3D(Basis(), c + Vector3(0, 0.92, 0))
+		var floor_query := PhysicsRayQueryParameters3D.create(
+			c + Vector3(0, 1.5, 0), c + Vector3(0, -1.35, 0), 1
+		)
+		floor_query.exclude = [player.get_rid()]
+		var floor_hit := space.intersect_ray(floor_query)
+		if floor_hit.is_empty() or (floor_hit.normal as Vector3).y < 0.7:
+			continue
+		var floor_point: Vector3 = floor_hit.position
+		if floor_point.y > c.y + 0.45 or floor_point.y < c.y - 1.3:
+			continue
+		var landing := Vector3(c.x, floor_point.y + 0.04, c.z)
+		q.transform = Transform3D(Basis(), landing + Vector3(0, 0.92, 0))
 		if space.intersect_shape(q, 1).is_empty():
-			return c
+			return landing
 	return Vector3.INF

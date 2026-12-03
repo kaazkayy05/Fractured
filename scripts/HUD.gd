@@ -41,7 +41,9 @@ var steps_text := ""
 var player: Player
 var _root: Control
 var _hp: ProgressBar
+var _health_label: Label
 var _en: ProgressBar
+var _energy_label: Label
 var _inst: ProgressBar
 var _inst_label: Label
 var _heat: ProgressBar
@@ -112,8 +114,10 @@ func _ready() -> void:
 	var bars := VBoxContainer.new()
 	_place(bars, 0, 0, 20, 14, 300, 160)
 	_root.add_child(bars)
-	_hp = _bar(bars, "HEALTH", Color(0.85, 0.25, 0.25))
-	_en = _bar(bars, "FRACTURE ENERGY", Palette.VIOLET)
+	_health_label = Label.new()
+	_hp = _bar(bars, "HEALTH", Color(0.85, 0.25, 0.25), _health_label)
+	_energy_label = Label.new()
+	_en = _bar(bars, "FRACTURE ENERGY", Palette.VIOLET, _energy_label)
 	_inst_label = Label.new()
 	_inst = _bar(bars, "INSTABILITY", Palette.AMBER, _inst_label)
 	_heat_label = Label.new()
@@ -232,9 +236,14 @@ func _ready() -> void:
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
-	_controls = _label(_root, 14, Color(0.8, 0.85, 0.9, 0.85))
-	_place(_controls, 0, 1, 20, -170, 460, 155)
-	_controls.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	var controls_panel := PanelContainer.new()
+	_place(controls_panel, 0, 1, 16, -112, 500, 96)
+	controls_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.03, 0.05, 0.08, 0.78), Color(0.45, 0.58, 0.72, 0.75)))
+	_root.add_child(controls_panel)
+	_controls = _label(controls_panel, 13, Color(0.9, 0.93, 0.97))
+	_controls.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_controls.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_controls.custom_minimum_size = Vector2(468, 58)
 
 	_dlg_panel = PanelContainer.new()
 	_place(_dlg_panel, 0.5, 1, -460, -180, 920, 160)
@@ -479,13 +488,17 @@ func _process(delta: float) -> void:
 	_hostiles.text = ("HOSTILES ENGAGED: %d" % n) if n > 0 else ""
 	_boss_box.visible = boss != null
 	if boss:
-		_boss_name.text = boss.display_name.to_upper() + ("   [SHIELDED: activate a convergence node]" if boss.shield else "   [SHIELD DOWN: attack!]")
+		_boss_name.text = "%s  %d / %d HP" % [boss.display_name.to_upper(), roundi(boss.hp), roundi(boss.max_hp)] + ("   [SHIELDED: activate a convergence node]" if boss.shield else "   [SHIELD DOWN: attack!]")
 		_boss_bar.value = boss.hp / boss.max_hp
 	_hp.value = player.health
+	_health_label.text = "HEALTH %d / %d" % [roundi(player.health), roundi(player.max_health)]
 	_en.value = player.fracture.energy
+	_energy_label.text = "FRACTURE ENERGY %d / %d" % [roundi(player.fracture.energy), roundi(FractureEnergy.MAX)]
 	_inst.value = InstabilityManager.value
-	_inst_label.text = "INSTABILITY %d" % int(InstabilityManager.value) + ("  —  CRITICAL LIMIT ACTIVE" if InstabilityManager.critical_enabled \
-		else "  ·  Stabilizers %d/%d [X]" % [InstabilityManager.stabilizers_left, InstabilityManager.STABILIZER_USES])
+	_inst_label.text = "INSTABILITY %d/%d · X %d/%d" % [
+		roundi(InstabilityManager.value), roundi(InstabilityManager.MAX),
+		InstabilityManager.stabilizers_left, InstabilityManager.STABILIZER_USES
+	] + (" · CRITICAL" if InstabilityManager.critical_enabled else "")
 	_instability_fx(delta)
 	var has_blaster := player.has_ability("blaster")
 	_heat.visible = has_blaster
@@ -497,7 +510,7 @@ func _process(delta: float) -> void:
 			_heat_fill = _heat.get_theme_stylebox("fill") as StyleBoxFlat
 		var hot := b.overheated or b.heat > 75.0
 		_heat_fill.bg_color = Palette.AMBER if hot else Palette.CYAN
-		_heat_label.text = "BLASTER HEAT" + ("  —  OVERHEATED, VENTING" if b.overheated else "")
+		_heat_label.text = "BLASTER HEAT %d / 100" % roundi(b.heat) + ("  ·  VENTING" if b.overheated else "")
 		_heat_label.add_theme_color_override("font_color", (Palette.AMBER if hot else Palette.CYAN).lightened(0.3))
 	_reality.text = RealityManager.reality_name()
 	_reality.add_theme_color_override("font_color", Palette.VIOLET.lightened(0.3) if RealityManager.merged else (Palette.CYAN if RealityManager.is_nova() else Palette.FOREST.lightened(0.45)))
@@ -507,7 +520,10 @@ func _process(delta: float) -> void:
 	if player.has_ability("shift"):
 		cd.append("Shift [Q] " + ("ready" if player.reality_shift.cooldown_left <= 0 else "%.1fs" % player.reality_shift.cooldown_left) + (" (locked)" if player.reality_shift.locked else ""))
 	if player.has_ability("burst"):
-		cd.append("Burst [F] " + ("ready" if player.fracture.cooldown_left <= 0 else "%.1fs" % player.fracture.cooldown_left))
+		var burst_status := "ready" if player.fracture.cooldown_left <= 0 else "%.1fs" % player.fracture.cooldown_left
+		if player.fracture.cooldown_left <= 0 and player.fracture.energy < FractureEnergy.BURST_COST:
+			burst_status = "need %d" % int(FractureEnergy.BURST_COST - player.fracture.energy)
+		cd.append("Burst [F] %d/40 · %s" % [roundi(player.fracture.energy), burst_status])
 	if player.has_ability("echo"):
 		cd.append("Recall [V] " + ("ready" if player.echo.recall_cooldown <= 0 else "%.1fs" % player.echo.recall_cooldown))
 	if player.has_ability("chain"):
@@ -517,28 +533,12 @@ func _process(delta: float) -> void:
 	if player.defense.counter_ready > 0:
 		cd.append("COUNTER READY")
 	_cooldowns.text = "\n".join(cd)
-	var c: Array[String] = ["WASD move · Space jump · Shift sprint · Mouse look · Esc pause menu"]
-	if player.has_ability("shift"):
-		c.append("Q  Reality Shift")
-	if player.has_ability("burst"):
-		c.append("F  Fracture Burst (40 energy, 4 m)")
-	if has_blaster and player.weapon == "blaster":
-		c.append("LMB (hold)  Fire blaster · RMB  Guard · 1 / 2 / Tab / wheel  Switch weapon")
-	elif player.has_ability("combat"):
-		c.append("LMB  Attack combo · RMB  Guard (tap just before a hit = Counter)")
-		if has_blaster:
-			c.append("1 / 2 / Tab / wheel  Switch baton / blaster")
-	if player.has_ability("echo"):
-		c.append("C  Echo Projection · V  Rift Recall")
-	if player.has_ability("structure"):
-		c.append("E  Interact / Structural Manipulation")
-	else:
-		c.append("E  Interact")
-	if player.has_ability("chain"):
-		c.append("G  Chain Reaction (6 m)")
-	c.append("X (hold)  Stabilizer: -30 instability, 3 per district")
-	c.append("M  Sound " + ("off" if Sound.muted else "on"))
-	_controls.text = "\n".join(c)
+	var c: Array[String] = ["MOVE  WASD · Mouse look · Shift sprint · Space jump · Esc pause"]
+	var actions: Array[String] = ["E interact / manipulate" if player.has_ability("structure") else "E interact"]
+	if player.has_ability("combat"):
+		actions.append("LMB attack" if player.weapon != "blaster" else "LMB fire")
+		actions.append("RMB guard")
+	_controls.text = "\n".join(c + ["ACTIONS  " + " · ".join(actions)])
 
 
 func _on_instability_level(level: int) -> void:
